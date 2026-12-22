@@ -7,7 +7,7 @@ import { localTime, HOUR } from "./tariff.mjs";
 const TZ = "Europe/Warsaw";
 const NOW = localTime(2026, 3, 20, 12, TZ) + 30 * 60000;
 
-function fakeHa({ connected = true } = {}) {
+function fakeHa({ connected = true, withoutReadings = [] } = {}) {
   const calls = [];
   return {
     calls,
@@ -29,6 +29,7 @@ function fakeHa({ connected = true } = {}) {
       if (type === "recorder/statistics_during_period") {
         const id = data.statistic_ids[0], start = Date.parse(data.start_time), end = Date.parse(data.end_time);
         const rows = [];
+        if (withoutReadings.includes(id)) return { [id]: rows };
         if (data.period === "hour")
           for (let t = start; t < end && t + HOUR <= NOW - HOUR; t += HOUR) rows.push({ start: t, change: 1 });
         else for (let t = start; t < end; t += 300000) rows.push({ start: new Date(t).toISOString(), change: 0.05 });
@@ -75,12 +76,54 @@ test("analysis reads hourly statistics and fills the current hour", async () => 
   // 11 compiled hours, then 5-minute rows for 11:00–12:30.
   assert.equal(today.totals.kwh, 11 + 18 * 0.05);
   assert.equal(today.entities, undefined);
+  assert.equal(today.meterBreakdown, undefined);
   const sum = await runtime.analysis({ target: "ab", view: "today" });
   assert.equal(sum.totals.kwh, 2 * today.totals.kwh);
   assert.equal(sum.target.kind, "sum");
   const widget = await runtime.widgetAnalysis({ target: "ab", view: "today" });
   assert.deepEqual(widget.entities, ["sensor.a", "sensor.b"]);
+  assert.equal(widget.meterBreakdown, undefined);
   await assert.rejects(runtime.analysis({ target: "nope" }));
+  await runtime.stop();
+});
+
+test("sum analysis breaks down net and gross zone costs using each meter's tariff and the sum's range", async () => {
+  const { runtime, ha } = memoryRuntime(fakeHa({ withoutReadings: ["sensor.b"] }));
+  const tariff = {
+    name: "Two zones", defaultZone: "day",
+    zones: [{ id: "day", name: "Day", price: 1 }, { id: "night", name: "Night", price: 0.5 }],
+    rules: [{ zone: "night", days: [1, 2, 3, 4, 5, 6, 7], from: 0, to: 8 }],
+    charges: [{ name: "Distribution", price: 0.25, zones: { night: 0.125 } }],
+    fees: [{ name: "Fee", amount: 1, per: "day" }],
+  };
+  await runtime.start();
+  await runtime.configure({
+    ...config,
+    tariffs: [{ ...tariff, id: "first", vat: 20 }, { ...tariff, id: "second", vat: 10,
+      zones: [{ ...tariff.zones[0], price: 2 }, ...tariff.zones.slice(1)] }],
+    meters: [{ ...config.meters[0], tariffs: ["first"] }, { ...config.meters[1], tariffs: ["second"] },
+      { ...config.meters[0], id: "c", name: "C", entity: "sensor.c", tariffs: ["second"] }],
+    sums: [{ ...config.sums[0], meters: ["a", "c", "b"], billingDay: 15 }],
+  });
+  const result = await runtime.analysis({ target: "ab", view: "billing", offset: -1 });
+  assert.deepEqual([result.from, result.to], ["2026-02-15", "2026-03-14"]);
+  assert.equal(ha.calls.filter((call) => call.type === "recorder/statistics_during_period").length, 3);
+  const [a, c, missing] = result.meterBreakdown;
+  assert.deepEqual([a.id, c.id, missing.id], ["a", "c", "b"]);
+  assert.deepEqual(a.zones.map(({ name, kwh, net, gross }) => [name, kwh, net, gross]), [
+    ["Day", 448, 560, 672], ["Night", 224, 140, 168],
+  ]);
+  assert.deepEqual(c.zones.map(({ name, kwh, net, gross }) => [name, kwh, net, gross]), [
+    ["Day", 448, 1008, 1108.8], ["Night", 224, 140, 154],
+  ]);
+  assert.deepEqual(a.variableCost, { net: 700, gross: 840 });
+  assert.deepEqual(c.variableCost, { net: 1148, gross: 1262.8 });
+  assert.deepEqual(a.fixedFees, { net: 28, gross: 33.6 });
+  assert.equal(a.hasReadings, true);
+  assert.equal(missing.hasReadings, false);
+  assert.deepEqual(result.missing, ["B"]);
+  assert.equal(result.totals.variableCost, 2102.8);
+  assert.equal(result.totals.total, 2198);
   await runtime.stop();
 });
 
@@ -132,9 +175,11 @@ test("HTTP API saves, exports and restores the configuration", async (t) => {
   assert.match((await response.json()).error, /Billing day/);
 
   response = await send("api/analysis", "POST", { target: "ab", view: "month" });
+  assert.equal(response.status, 200);
   const analysis = await response.json();
   assert.equal(analysis.entities, undefined);
   assert.equal(analysis.from, "2026-03-01");
+  assert.deepEqual(analysis.meterBreakdown.map((meter) => meter.name), ["A", "B"]);
 
   const backup = await (await fetch(url + "api/backup")).json();
   assert.equal(backup.app, "energy_analyzer");

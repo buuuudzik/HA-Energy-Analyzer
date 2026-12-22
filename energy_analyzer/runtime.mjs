@@ -6,7 +6,7 @@ import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, h
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.2";
+export const VERSION = "0.3.3";
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
   ["demo.house_energy", "Demo · House"],
@@ -122,14 +122,17 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     throw new Error("Unknown meter.");
   }
 
-  async function analysis(request = {}) {
+  async function analysis(request = {}, includeMeterBreakdown = false) {
     const t = target(request.target);
     const view = VIEWS.includes(request.view) ? request.view : "billing";
     const offset = Number.isInteger(request.offset) && Math.abs(request.offset) <= 600 ? request.offset : 0;
     const range = resolveRange({ view, offset, from: request.from, to: request.to, billingDay: t.billingDay }, now(), timeZone);
     if (!connected && t.meters.some((m) => !m.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
     const readings = await Promise.all(t.meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
-    const result = analyze({ readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now() });
+    const result = analyze({
+      readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now(),
+      includeMeterBreakdown: includeMeterBreakdown && t.kind === "sum",
+    });
     return {
       ...result,
       target: { id: t.id, name: t.name, kind: t.kind, billingDay: t.billingDay, meters: t.meters.map((m) => m.name) },
@@ -287,7 +290,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       };
     },
     analysis: async (request) => {
-      const { entities, ...result } = await analysis(request);
+      const { entities, ...result } = await analysis(request, true);
       return result;
     },
     invoices,

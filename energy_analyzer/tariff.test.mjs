@@ -201,3 +201,19 @@ test("Invoice lines are rounded per line and compared by invoice kind", () => {
   assert.equal(compareInvoice({ ...invoice, kind: "operator" }, analysis).estimated, 18);
   assert.equal(compareInvoice(invoice, analysis).amountDifference, 7.7);
 });
+
+test("Cost without fixed fees is rounded after adding energy and per-kWh charges", () => {
+  const tariff = {
+    id: "flat", zones: [{ id: "all", name: "All", price: 0.004 }], defaultZone: "all", rules: [],
+    charges: [{ name: "Variable", price: 0.004, by: "operator" }], fees: [{ name: "Fixed", amount: 1, per: "day" }],
+  };
+  const range = resolveRange({ view: "today" }, at(2026, 3, 20), TZ);
+  const { totals } = analyze({
+    readings: [{ meter: {}, hours: [{ t: range.start, kwh: 1 }] }],
+    tariffs: [tariff], holidays: {}, range, timeZone: TZ, now: range.end,
+  });
+  assert.equal(totals.energyCost, 0);
+  assert.equal(totals.charges, 0);
+  assert.equal(totals.variableCost, 0.01);
+  assert.equal(totals.total, 1.01);
+});

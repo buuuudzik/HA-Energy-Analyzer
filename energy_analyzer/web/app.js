@@ -35,7 +35,7 @@ const icon = (name) =>
 
 let data, lang = "en-US";
 const t = (key, ...args) => translate(lang, key, ...args);
-const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, request: 0, invoices: null, invoiceFilter: "", widgets: null, settlements: null, reports: null };
+const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, showMeterBreakdown: false, request: 0, invoices: null, invoiceFilter: "", widgets: null, settlements: null, reports: null };
 
 function haLanguage() {
   try {
@@ -183,7 +183,28 @@ function renderAnalysis(main) {
       if (state.from && state.to && state.from <= state.to) { state.analysis = null; render(); }
     };
   }
+  const breakdown = $("#meter-breakdown", main);
+  if (breakdown) breakdown.ontoggle = () => { if (breakdown.isConnected) state.showMeterBreakdown = breakdown.open; };
   if (!a) fetchAnalysis();
+}
+
+function meterCostBreakdown(a) {
+  const price = (amount) => money(lang, amount, a.currency);
+  const amounts = ({ net, gross }) => `<td>${price(net)}</td><td>${price(gross)}</td>`;
+  const unavailable = "<td>—</td><td>—</td>";
+  return `<details class="meter-breakdown" id="meter-breakdown" ${state.showMeterBreakdown ? "open" : ""}>
+    <summary>${t("meterCostBreakdown")}</summary>
+    ${a.meterBreakdown.map((meter) => `<div class="scroll"><table class="zones analysis-costs">
+      <caption>${esc(meter.name)}${meter.hasReadings ? "" : ` <small class="muted">· ${t("noReadings")}</small>`}</caption>
+      <thead><tr><th scope="col">${t("zone")}</th><th scope="col">kWh</th><th scope="col">${t("net")}</th><th scope="col">${t("gross")}</th></tr></thead>
+      <tbody>${meter.zones.map((z) => `<tr><th scope="row"><i class="dot" style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</th>
+        <td>${meter.hasReadings ? number(lang, z.kwh, 2) : "—"}</td>${meter.hasReadings ? amounts(z) : unavailable}</tr>`).join("")}</tbody>
+      <tfoot>
+        <tr class="sum"><td>${t("costWithoutFees")}</td><td>${meter.hasReadings ? number(lang, meter.kwh, 2) : "—"}</td>${meter.hasReadings ? amounts(meter.variableCost) : unavailable}</tr>
+        ${meter.fixedFees.net || meter.fixedFees.gross ? `<tr class="fee"><td colspan="2">${t("fees")}</td>${amounts(meter.fixedFees)}</tr>` : ""}
+      </tfoot>
+    </table></div>`).join("")}
+  </details>`;
 }
 
 function analysisBody(a) {
@@ -196,6 +217,7 @@ function analysisBody(a) {
     <article class="card stat"><small>${t("energy")}</small><strong>${number(lang, total, total < 100 ? 2 : 1)} <span>kWh</span></strong>${splitBar(zones, total)}
       ${measured ? `<small class="muted">${t("measuredUntil", measured)}</small>` : ""}</article>
     <article class="card stat"><small>${t("totalCost")}</small><strong>${money(lang, a.totals.total, a.currency)}</strong>
+      <div class="usage-cost"><span>${t("costWithoutFees")}</span> <b>${money(lang, a.totals.variableCost, a.currency)}</b></div>
       <small class="muted">${t("energyCost")} ${money(lang, a.totals.energyCost, a.currency)}${a.totals.charges ? ` · ${t("charges")} ${money(lang, a.totals.charges, a.currency)}` : ""} · ${t("fees")} ${money(lang, a.totals.fees, a.currency)}</small>
       ${a.totals.seller && a.totals.operator ? `<small class="muted">${t("seller")} ${money(lang, a.totals.seller, a.currency)} · ${t("operator")} ${money(lang, a.totals.operator, a.currency)}</small>` : ""}</article>
     ${a.forecast ? `<article class="card stat forecast" title="${esc(t("forecastHint"))}"><small>${t("forecast")}</small><strong>${money(lang, a.forecast.total, a.currency)}</strong><small class="muted">≈ ${number(lang, a.forecast.kwh, 0)} kWh</small></article>` : ""}
@@ -213,7 +235,8 @@ function analysisBody(a) {
     ${a.totals.feeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td colspan="4">${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
     <tr class="sum"><td>${t("total")}</td><td>${number(lang, total, 2)}</td><td colspan="2"></td><td>${money(lang, a.totals.total, a.currency)}</td></tr>
     ${a.totals.vat ? `<tr class="fee"><td colspan="4">${t("vatIncluded")}</td><td>${money(lang, a.totals.vat, a.currency)}</td></tr>` : ""}
-  </tbody></table></div><p class="hint" id="average-rate-hint">${t("averageRateHint")}</p>${a.target.kind === "sum" ? `<p class="hint">${icon("sum")}${esc(a.target.meters.join(" + "))}</p>` : ""}</section>
+  </tbody></table></div><p class="hint" id="average-rate-hint">${t("averageRateHint")}</p>
+    ${a.meterBreakdown?.length ? meterCostBreakdown(a) : ""}</section>
   ${a.invoices.length ? `<section class="card"><h3>${icon("invoices")}${t("periodInvoices")}</h3>${a.invoices.map((v) => `<p class="row between"><span>${esc(v.number || t("invoice"))} · ${day(lang, v.from)} – ${day(lang, v.to)}</span><span>${number(lang, v.kwh, 0)} kWh${v.amount != null ? " · " + money(lang, v.amount, a.currency) : ""}</span></p>`).join("")}</section>` : ""}`;
 }
 
@@ -376,11 +399,12 @@ function scheduleGrid(tariff, month = Number(data.today.slice(5, 7))) {
 }
 
 function tariffPrices(title, unit, rows, factor, format = rate5) {
-  if (!rows.length) return "";
+  const pricedRows = rows.filter(({ price }) => price > 0);
+  if (!pricedRows.length) return "";
   return `<div class="scroll"><table class="zones tariff-prices">
     <caption>${t(title)} <span class="muted">(${esc(unit)})</span></caption>
     <thead><tr><th scope="col">${t("name")}</th><th scope="col">${t("netPrice")}</th><th scope="col">${t("gross")}</th></tr></thead>
-    <tbody>${rows.map(({ name, price, color, detail }) => `<tr><th scope="row">
+    <tbody>${pricedRows.map(({ name, price, color, detail }) => `<tr><th scope="row">
       ${color ? `<i class="dot" style="background:${esc(color)}"></i>` : ""}${esc(name)}${detail ? `<small class="muted">${esc(detail)}</small>` : ""}
       </th><td>${format(price)}</td><td><strong>${format(price * factor)}</strong></td></tr>`).join("")}</tbody>
   </table></div>`;

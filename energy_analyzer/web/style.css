@@ -109,6 +109,8 @@ details summary { cursor: pointer; color: var(--muted); margin: .3rem 0; }
 .stat strong { font-size: 1.75rem; line-height: 1.1; }
 .stat strong span { font-size: 1rem; color: var(--muted); }
 .stat.forecast strong { color: var(--accent); }
+.usage-cost { font-size: .9rem; }
+.usage-cost b { white-space: nowrap; }
 .ea-split { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: var(--line); gap: 2px; }
 .ea-split i { display: block; }
 .chart svg { width: 100%; height: auto; display: block; }
@@ -123,6 +125,12 @@ table.zones tr.sum td { font-weight: 600; border-bottom: 0; }
 .analysis-costs td:first-child { overflow-wrap: anywhere; }
 .analysis-costs td:not(:first-child) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .analysis-costs .rate-line { display: block; white-space: nowrap; }
+.meter-breakdown { margin-top: .75rem; border-top: 1px solid var(--line); }
+.meter-breakdown summary { color: var(--text); font-weight: 600; padding: .5rem 0; }
+.meter-breakdown .scroll + .scroll { margin-top: 1rem; }
+.meter-breakdown caption { text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.meter-breakdown caption small { font-weight: 400; }
+.meter-breakdown tbody th { color: var(--text); overflow-wrap: anywhere; }
 
 .empty { text-align: center; padding: 2.5rem 1rem; }
 .empty > .icon { width: 3rem; height: 3rem; color: var(--accent); }

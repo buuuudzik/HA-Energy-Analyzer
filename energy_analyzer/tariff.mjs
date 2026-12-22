@@ -251,30 +251,45 @@ function feesBetween(meter, tariffs, start, end, timeZone, visit) {
 
 // readings: [{meter, hours: [{t, kwh}]}]. Prices are net; costs include the tariff VAT.
 // Fixed fees accrue per hour until `now`.
-export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
+export function analyze({ readings, tariffs, holidays, range, timeZone, now, includeMeterBreakdown = false }) {
   const buckets = bucketList(range, timeZone);
   const index = new Map(buckets.map((b) => [b.key, b]));
   for (const b of buckets) Object.assign(b, { kwh: {}, total: 0, cost: 0 });
   const zones = new Map();
-  const zone = (z) => {
+  const zone = (entries, z) => {
     const name = z?.name ?? "";
-    if (!zones.has(name)) zones.set(name, { name, color: z?.color ?? "#9aa7b1", kwh: 0, cost: 0, variableNet: 0, variableGross: 0 });
-    return zones.get(name);
+    if (!entries.has(name)) entries.set(name, { name, color: z?.color ?? "#9aa7b1", kwh: 0, cost: 0, variableNet: 0, variableGross: 0 });
+    return entries.get(name);
   };
-  for (const tariff of tariffs)
-    if (readings.some(({ meter }) => !meter.tariffs?.length || meter.tariffs.includes(tariff.id)) &&
-        (!tariff.validFrom || tariff.validFrom <= range.to) && (!tariff.validTo || tariff.validTo >= range.from))
-      for (const z of tariff.zones) zone(z);
+  const addReading = (entry, kwh, energyGross, net, gross) => {
+    entry.kwh += kwh;
+    entry.cost += energyGross;
+    entry.variableNet += net;
+    entry.variableGross += gross;
+  };
+  const withinRange = tariffs.filter((tariff) =>
+    (!tariff.validFrom || tariff.validFrom <= range.to) && (!tariff.validTo || tariff.validTo >= range.from));
+  const eligible = (meter, tariff) => !meter.tariffs?.length || meter.tariffs.includes(tariff.id);
+  for (const tariff of withinRange)
+    if (readings.some(({ meter }) => eligible(meter, tariff)))
+      for (const z of tariff.zones) zone(zones, z);
   const fees = new Map(), charges = new Map(), by = { seller: 0, operator: 0 };
+  const meterBreakdown = includeMeterBreakdown ? [] : null;
   let energyCost = 0, chargeCost = 0, net = 0, kwh = 0, latest = 0;
   const until = Math.min(range.end, now);
   for (const { meter, hours } of readings) {
+    const meterZones = meterBreakdown ? new Map() : null;
+    let hasReadings = false, fixedNet = 0, fixedGross = 0;
+    if (meterZones)
+      for (const tariff of withinRange)
+        if (eligible(meter, tariff))
+          for (const z of tariff.zones) zone(meterZones, z);
     for (const { t, kwh: value } of hours) {
       if (t < range.start || t >= range.end || !Number.isFinite(value)) continue;
       const p = parts(t, timeZone), key = dateKey(p.year, p.month, p.day);
       const tariff = tariffFor(tariffs, meter.tariffs, key);
       const z = tariff ? zoneAt(tariff, p, isHoliday(key, holidays)) : undefined;
-      const factor = vatFactor(tariff), entry = zone(z);
+      const factor = vatFactor(tariff), entry = zone(zones, z);
       const energy = value * (z?.price ?? 0), energyGross = energy * factor;
       let costNet = energy, cost = energyGross;
       by.seller += energyGross;
@@ -290,10 +305,11 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
         costNet += amount;
         cost += gross;
       }
-      entry.kwh += value;
-      entry.cost += energyGross;
-      entry.variableNet += costNet;
-      entry.variableGross += cost;
+      addReading(entry, value, energyGross, costNet, cost);
+      if (meterZones) {
+        addReading(zone(meterZones, z), value, energyGross, costNet, cost);
+        hasReadings = true;
+      }
       net += costNet;
       energyCost += energyGross;
       kwh += value;
@@ -311,15 +327,35 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
       fees.set(fee.name, item);
       by[item.by] += amount;
       net += feeNet;
+      if (meterZones) {
+        fixedNet += feeNet;
+        fixedGross += amount;
+      }
       const bucket = index.get(bucketKey(t, range.bucket, timeZone));
       if (bucket) bucket.cost += amount;
     });
+    if (meterZones) {
+      let totalKwh = 0, totalNet = 0, totalGross = 0;
+      const details = [...meterZones.values()].map(({ name, color, kwh, variableNet, variableGross }) => {
+        totalKwh += kwh;
+        totalNet += variableNet;
+        totalGross += variableGross;
+        return { name, color, kwh: round(kwh), net: round(variableNet, 2), gross: round(variableGross, 2) };
+      });
+      meterBreakdown.push({
+        id: meter.id, name: meter.name, hasReadings, zones: details, kwh: round(totalKwh),
+        variableCost: { net: round(totalNet, 2), gross: round(totalGross, 2) },
+        fixedFees: { net: round(fixedNet, 2), gross: round(fixedGross, 2) },
+      });
+    }
   }
   const feeTotal = [...fees.values()].reduce((a, b) => a + b.amount, 0);
-  const total = energyCost + chargeCost + feeTotal;
+  const variableCost = energyCost + chargeCost;
+  const total = variableCost + feeTotal;
   const result = {
     ...range,
     timeZone,
+    ...(meterBreakdown && { meterBreakdown }),
     zones: [...zones.values()].map(({ name, color, kwh, cost, variableNet, variableGross }) => ({
       name, color, kwh: round(kwh), cost: round(cost, 2),
       averageRate: name && kwh > 0 ? { net: round(variableNet / kwh, 5), gross: round(variableGross / kwh, 5) } : null,
@@ -334,6 +370,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
       kwh: round(kwh),
       energyCost: round(energyCost, 2),
       charges: round(chargeCost, 2),
+      variableCost: round(variableCost, 2),
       fees: round(feeTotal, 2),
       vat: round(total - net, 2),
       total: round(total, 2),
@@ -349,7 +386,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
     const share = (now - range.start) / (range.end - range.start);
     const fullFees = readings.reduce((sum, { meter }) => sum + feesBetween(meter, tariffs, range.start, range.end, timeZone), 0);
     result.forecast = share > 0.02
-      ? { kwh: round(kwh / share, 1), total: round((energyCost + chargeCost) / share + fullFees, 2) }
+      ? { kwh: round(kwh / share, 1), total: round(variableCost / share + fullFees, 2) }
       : null;
   }
   return result;
