@@ -1,7 +1,7 @@
 import { languages, resolveLanguage, t as translate, list, number, money, day } from "./locale.js";
 import { chartSvg, esc, rangeLabel, splitBar, zoneName } from "./chart.js";
 import { TEMPLATES, tariffTemplate } from "./templates.js";
-import { zoneAt, billingStart, splitKey, dateKey, HOLIDAY, chargePrice, lineValues, tariffFor, invoiceAmount } from "./tariff.mjs";
+import { zoneAt, billingStart, resolveRange, splitKey, dateKey, HOLIDAY, chargePrice, lineValues, tariffFor, invoiceAmount, vatFactor } from "./tariff.mjs";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -202,13 +202,18 @@ function analysisBody(a) {
   </section>
   <section class="card chart">${chartSvg(a, lang, { width: chartWidth(), height: chartWidth() < 500 ? 200 : 240 })}
     <div class="legend">${zones.map((z) => `<span><i style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</span>`).join("")}</div></section>
-  <section class="card"><table class="zones"><thead><tr><th>${t("zone")}</th><th>kWh</th><th>${t("share")}</th><th>${t("cost")}</th></tr></thead><tbody>
-    ${zones.map((z) => `<tr><td><i class="dot" style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</td><td>${number(lang, z.kwh, 2)}</td><td>${total ? number(lang, (z.kwh / total) * 100, 1) + " %" : "—"}</td><td>${money(lang, z.cost, a.currency)}</td></tr>`).join("")}
-    ${a.totals.chargeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td>${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${number(lang, f.kwh, 2)}</td><td></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
-    ${a.totals.feeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td colspan="3">${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
-    <tr class="sum"><td>${t("total")}</td><td>${number(lang, total, 2)}</td><td></td><td>${money(lang, a.totals.total, a.currency)}</td></tr>
-    ${a.totals.vat ? `<tr class="fee"><td colspan="3">${t("vatIncluded")}</td><td>${money(lang, a.totals.vat, a.currency)}</td></tr>` : ""}
-  </tbody></table>${a.target.kind === "sum" ? `<p class="hint">${icon("sum")}${esc(a.target.meters.join(" + "))}</p>` : ""}</section>
+  <section class="card"><div class="scroll"><table class="zones analysis-costs" aria-describedby="average-rate-hint"><thead><tr>
+    <th scope="col">${t("zone")}</th><th scope="col">kWh</th><th scope="col">${t("share")}</th>
+    <th scope="col">${t("averageRate")} <span class="rate-line">(${esc(a.currency)}/kWh)</span></th><th scope="col">${t("cost")}</th>
+  </tr></thead><tbody>
+    ${zones.map((z) => `<tr><td><i class="dot" style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</td><td>${number(lang, z.kwh, 2)}</td><td>${total ? number(lang, (z.kwh / total) * 100, 1) + " %" : "—"}</td>
+      <td>${z.averageRate ? `<span class="rate-line"><strong>${rate5(z.averageRate.gross)}</strong> ${t("gross")}</span><small class="muted rate-line">${rate5(z.averageRate.net)} ${t("net")}</small>` : "—"}</td>
+      <td>${money(lang, z.cost, a.currency)}</td></tr>`).join("")}
+    ${a.totals.chargeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td>${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${number(lang, f.kwh, 2)}</td><td colspan="2"></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
+    ${a.totals.feeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td colspan="4">${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
+    <tr class="sum"><td>${t("total")}</td><td>${number(lang, total, 2)}</td><td colspan="2"></td><td>${money(lang, a.totals.total, a.currency)}</td></tr>
+    ${a.totals.vat ? `<tr class="fee"><td colspan="4">${t("vatIncluded")}</td><td>${money(lang, a.totals.vat, a.currency)}</td></tr>` : ""}
+  </tbody></table></div><p class="hint" id="average-rate-hint">${t("averageRateHint")}</p>${a.target.kind === "sum" ? `<p class="hint">${icon("sum")}${esc(a.target.meters.join(" + "))}</p>` : ""}</section>
   ${a.invoices.length ? `<section class="card"><h3>${icon("invoices")}${t("periodInvoices")}</h3>${a.invoices.map((v) => `<p class="row between"><span>${esc(v.number || t("invoice"))} · ${day(lang, v.from)} – ${day(lang, v.to)}</span><span>${number(lang, v.kwh, 0)} kWh${v.amount != null ? " · " + money(lang, v.amount, a.currency) : ""}</span></p>`).join("")}</section>` : ""}`;
 }
 
@@ -291,14 +296,37 @@ function tariffChecks(selected) {
   return data.config.tariffs.map((x) => `<label class="check"><input type="checkbox" name="tariff" value="${esc(x.id)}" ${selected.includes(x.id) ? "checked" : ""}>${esc(x.name)} <small class="muted">${tariffValidity(x)}</small></label>`).join("") || `<p class="muted">—</p>`;
 }
 
+function billingDayField(value) {
+  return `<label>${t("billingDay")}<input name="billingDay" type="number" min="1" max="28" step="1" required value="${value}" aria-describedby="billing-day-preview"></label>
+    <p class="hint" id="billing-day-preview" role="status"></p>`;
+}
+
+function watchBillingDay(form) {
+  const field = form.elements.billingDay;
+  const preview = $("#billing-day-preview", form);
+  const timeZone = data.timeZone;
+  const format = new Intl.DateTimeFormat(lang, {
+    day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone,
+  });
+  const update = () => {
+    if (!field.validity.valid) {
+      preview.textContent = t("billingDayInvalid");
+      return;
+    }
+    const { start, end } = resolveRange({ view: "billing", billingDay: field.valueAsNumber }, Date.now(), timeZone);
+    preview.textContent = t("billingDayPreview", format.format(start), format.format(end - 60_000));
+  };
+  field.addEventListener("input", update);
+  update();
+}
+
 function meterDialog(meter) {
   const m = meter ?? { name: "", entity: "", billingDay: 1, tariffs: [] };
-  dialog(meter ? esc(m.name) : t("addMeter"), `
+  const form = dialog(meter ? esc(m.name) : t("addMeter"), `
     <label>${t("name")}<input name="name" required maxlength="60" value="${esc(m.name)}"></label>
     <label>${t("entity")}<input name="entity" required list="entities" value="${esc(m.entity)}" placeholder="sensor.energy_total" autocomplete="off"></label>
     <datalist id="entities">${data.entities.map((e) => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.unit)}${e.statistics === false ? " · " + t("noStatistics") : ""}</option>`).join("")}</datalist>
-    <label>${t("billingDay")}<input name="billingDay" type="number" min="1" max="28" step="1" required value="${m.billingDay}"></label>
-    <p class="hint">${t("billingDayHint")}</p>
+    ${billingDayField(m.billingDay)}
     <fieldset><legend>${t("meterTariffs")}</legend>${tariffChecks(m.tariffs)}<p class="hint">${t("meterTariffsHint")}</p></fieldset>`,
     async (form) => {
       const next = clone(data.config);
@@ -313,15 +341,15 @@ function meterDialog(meter) {
       await saveConfig(next);
       if (!meter) state.target = item.id;
     });
+  watchBillingDay(form);
 }
 
 function sumDialog(sum) {
   const s = sum ?? { name: "", meters: [], billingDay: data.config.meters[0]?.billingDay ?? 1 };
-  dialog(sum ? "Σ " + esc(s.name) : t("addSum"), `
+  const form = dialog(sum ? "Σ " + esc(s.name) : t("addSum"), `
     <label>${t("name")}<input name="name" required maxlength="60" value="${esc(s.name)}"></label>
     <fieldset><legend>${t("meters")}</legend>${data.config.meters.map((m) => `<label class="check"><input type="checkbox" name="meter" value="${esc(m.id)}" ${s.meters.includes(m.id) ? "checked" : ""}>${esc(m.name)}</label>`).join("")}</fieldset>
-    <label>${t("billingDay")}<input name="billingDay" type="number" min="1" max="28" step="1" required value="${s.billingDay}"></label>
-    <p class="hint">${t("billingDayHint")}</p>`,
+    ${billingDayField(s.billingDay)}`,
     async (form) => {
       const next = clone(data.config);
       const item = { id: sum?.id ?? slug(form.name.value, allIds()), name: form.name.value, meters: $$("[name=meter]:checked", form).map((x) => x.value), billingDay: Number(form.billingDay.value) };
@@ -329,6 +357,7 @@ function sumDialog(sum) {
       await saveConfig(next);
       if (!sum) state.target = item.id;
     });
+  watchBillingDay(form);
 }
 
 // ---------- tariffs ----------
@@ -346,21 +375,41 @@ function scheduleGrid(tariff, month = Number(data.today.slice(5, 7))) {
   return `<div class="schedule" aria-label="${t("schedule")}">${rows}<span></span>${Array.from({ length: 24 }, (_, h) => `<b>${h % 3 ? "" : h}</b>`).join("")}</div>`;
 }
 
+function tariffPrices(title, unit, rows, factor, format = rate5) {
+  if (!rows.length) return "";
+  return `<div class="scroll"><table class="zones tariff-prices">
+    <caption>${t(title)} <span class="muted">(${esc(unit)})</span></caption>
+    <thead><tr><th scope="col">${t("name")}</th><th scope="col">${t("netPrice")}</th><th scope="col">${t("gross")}</th></tr></thead>
+    <tbody>${rows.map(({ name, price, color, detail }) => `<tr><th scope="row">
+      ${color ? `<i class="dot" style="background:${esc(color)}"></i>` : ""}${esc(name)}${detail ? `<small class="muted">${esc(detail)}</small>` : ""}
+      </th><td>${format(price)}</td><td><strong>${format(price * factor)}</strong></td></tr>`).join("")}</tbody>
+  </table></div>`;
+}
+
 function renderTariffs(main) {
   const c = data.config;
-  const unit = (fee) => t(fee.per === "day" ? "perDay" : fee.per === "year" ? "perYear" : "perMonth");
-  const rate = rate5;
+  const kwhUnit = `${c.currency}/kWh`;
+  const percent = new Intl.NumberFormat(resolveLanguage(lang), { style: "percent", maximumFractionDigits: 2 });
   main.innerHTML = `<section class="section-head"><h2>${icon("tariffs")}${t("tariffs")}</h2><button class="primary" data-add>${icon("plus")}${t("addTariff")}</button></section>
-  <div class="grid cards wide">${c.tariffs.map((x) => `<article class="card item"><header><h3>${esc(x.name)}</h3><div>
+  <div class="grid cards wide">${c.tariffs.map((x) => {
+    const factor = vatFactor(x);
+    const charges = (x.charges ?? []).flatMap((ch) => Object.keys(ch.zones).length
+      ? x.zones.map((z) => ({ name: ch.name, detail: z.name, color: z.color, price: chargePrice(ch, z.id) }))
+      : [{ name: ch.name, detail: t("allZones"), price: ch.price }]);
+    const fees = x.fees.map((f) => ({
+      name: f.name, price: f.amount, detail: t(f.per === "day" ? "perDay" : f.per === "year" ? "perYear" : "perMonth"),
+    }));
+    return `<article class="card item tariff-card"><header><h3>${esc(x.name)}</h3><div>
       <button class="ghost icon-only" data-copy="${esc(x.id)}" title="${t("copyNextYear")}" aria-label="${t("copyNextYear")}">${icon("copy")}</button>
       <button class="ghost icon-only" data-edit="${esc(x.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del="${esc(x.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
-      <p>${icon("calendar")}${tariffValidity(x)}</p>
-      <p class="chips">${x.zones.map((z) => `<span class="pill"><i class="dot" style="background:${esc(z.color)}"></i>${esc(z.name)} · ${rate5(z.price)} ${esc(c.currency)}/kWh</span>`).join("")}</p>
+      <p class="row">${icon("calendar")}${tariffValidity(x)} <span class="pill">${t("vatLabel")} ${percent.format((x.vat ?? 0) / 100)}</span></p>
+      ${tariffPrices("energyPrice", kwhUnit, x.zones, factor)}
       ${scheduleGrid(x)}
-      ${x.charges?.length ? `<p class="muted small">${x.charges.map((ch) => `${esc(ch.name)}: ${Object.keys(ch.zones).length ? x.zones.map((z) => rate(chargePrice(ch, z.id))).join(" / ") : rate(ch.price)}/kWh`).join(" · ")}</p>` : ""}
-      ${x.fees.length ? `<p class="muted small">${x.fees.map((f) => `${esc(f.name)}: ${money(lang, f.amount, c.currency)} ${unit(f)}`).join(" · ")}</p>` : ""}
-      <p class="muted small">${t("netPricesHint").split(".")[0]} · ${t("vatRate")} ${number(lang, x.vat ?? 0, 0)}</p></article>`).join("") || `<p class="muted">—</p>`}</div>`;
+      ${tariffPrices("charges", kwhUnit, charges, factor)}
+      ${tariffPrices("fees", c.currency, fees, factor, (value) => number(lang, value, 2))}
+    </article>`;
+  }).join("") || `<p class="muted">—</p>`}</div>`;
   $("[data-add]", main).onclick = () => tariffDialog();
   $$("[data-edit]", main).forEach((b) => (b.onclick = () => tariffDialog(c.tariffs.find((x) => x.id === b.dataset.edit))));
   $$("[data-copy]", main).forEach((b) => (b.onclick = () => {

@@ -120,6 +120,9 @@ table.zones th:first-child, table.zones td:first-child { text-align: left; }
 table.zones th { color: var(--muted); font-weight: 500; font-size: .85rem; }
 table.zones tr.fee td { color: var(--muted); }
 table.zones tr.sum td { font-weight: 600; border-bottom: 0; }
+.analysis-costs td:first-child { overflow-wrap: anywhere; }
+.analysis-costs td:not(:first-child) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.analysis-costs .rate-line { display: block; white-space: nowrap; }
 
 .empty { text-align: center; padding: 2.5rem 1rem; }
 .empty > .icon { width: 3rem; height: 3rem; color: var(--accent); }
@@ -188,6 +191,14 @@ dialog [role=alert] { padding: 0 1rem; }
 .invoice-lines summary { cursor: pointer; padding: .3rem 0; }
 .invoice-lines button { margin-top: .5rem; }
 .scroll { overflow-x: auto; }
+.tariff-card { min-width: 0; }
+.tariff-card .tariff-prices { margin: .5rem 0; font-size: .9rem; }
+.tariff-prices caption { text-align: left; font-weight: 600; }
+.tariff-prices caption span { font-size: .85rem; font-weight: 400; }
+table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
+.tariff-prices th small { display: block; }
+.tariff-prices td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tariff-prices :is(th, td):last-child { background: var(--bg); }
 .settlement .grid.summary { margin: .6rem 0; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
 .settlement .stat { background: var(--bg); border-radius: 10px; padding: .6rem .8rem; }
 .explain { margin: .4rem 0 .8rem; }

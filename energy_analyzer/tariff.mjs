@@ -258,7 +258,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
   const zones = new Map();
   const zone = (z) => {
     const name = z?.name ?? "";
-    if (!zones.has(name)) zones.set(name, { name, color: z?.color ?? "#9aa7b1", kwh: 0, cost: 0 });
+    if (!zones.has(name)) zones.set(name, { name, color: z?.color ?? "#9aa7b1", kwh: 0, cost: 0, variableNet: 0, variableGross: 0 });
     return zones.get(name);
   };
   for (const tariff of tariffs)
@@ -275,24 +275,27 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
       const tariff = tariffFor(tariffs, meter.tariffs, key);
       const z = tariff ? zoneAt(tariff, p, isHoliday(key, holidays)) : undefined;
       const factor = vatFactor(tariff), entry = zone(z);
-      const energy = value * (z?.price ?? 0);
-      let cost = energy * factor;
-      net += energy;
-      by.seller += energy * factor;
+      const energy = value * (z?.price ?? 0), energyGross = energy * factor;
+      let costNet = energy, cost = energyGross;
+      by.seller += energyGross;
       for (const charge of tariff?.charges ?? []) {
         const amount = value * chargePrice(charge, z?.id);
+        const gross = amount * factor;
         const item = charges.get(charge.name) ?? { name: charge.name, by: charge.by, kwh: 0, amount: 0 };
         item.kwh += value;
-        item.amount += amount * factor;
+        item.amount += gross;
         charges.set(charge.name, item);
-        by[charge.by] += amount * factor;
-        chargeCost += amount * factor;
-        net += amount;
-        cost += amount * factor;
+        by[charge.by] += gross;
+        chargeCost += gross;
+        costNet += amount;
+        cost += gross;
       }
       entry.kwh += value;
-      entry.cost += energy * factor;
-      energyCost += energy * factor;
+      entry.cost += energyGross;
+      entry.variableNet += costNet;
+      entry.variableGross += cost;
+      net += costNet;
+      energyCost += energyGross;
       kwh += value;
       latest = Math.max(latest, t + HOUR);
       const bucket = index.get(bucketKey(t, range.bucket, timeZone));
@@ -317,7 +320,10 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
   const result = {
     ...range,
     timeZone,
-    zones: [...zones.values()].map((z) => ({ ...z, kwh: round(z.kwh), cost: round(z.cost, 2) })),
+    zones: [...zones.values()].map(({ name, color, kwh, cost, variableNet, variableGross }) => ({
+      name, color, kwh: round(kwh), cost: round(cost, 2),
+      averageRate: name && kwh > 0 ? { net: round(variableNet / kwh, 5), gross: round(variableGross / kwh, 5) } : null,
+    })),
     buckets: buckets.map((b) => ({
       ...b,
       total: round(b.total),

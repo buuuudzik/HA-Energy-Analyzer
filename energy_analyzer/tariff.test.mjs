@@ -147,7 +147,7 @@ test("Charges per zone, VAT and the seller/operator split", () => {
   const range = resolveRange({ view: "month" }, at(2026, 1, 20), TZ);
   const hours = [];
   for (let t = range.start; t < range.end; t += HOUR) hours.push({ t, kwh: 1 });
-  const { totals } = analyze({ readings: [{ meter: { tariffs: [] }, hours }], tariffs: [tariff], holidays: {}, range, timeZone: TZ, now: range.end });
+  const { totals, zones } = analyze({ readings: [{ meter: { tariffs: [] }, hours }], tariffs: [tariff], holidays: {}, range, timeZone: TZ, now: range.end });
   // January: 372 night hours and 372 day hours.
   const near = (a, b) => assert.ok(Math.abs(a - b) < 0.011, `${a} ≠ ${b}`);
   near(totals.energyCost, (372 * 0.6 + 372 * 0.4) * 1.23);
@@ -158,6 +158,37 @@ test("Charges per zone, VAT and the seller/operator split", () => {
   near(totals.seller + totals.operator, totals.total);
   assert.deepEqual(totals.chargeItems.map((c) => [c.name, c.kwh]), [["Network", 744], ["OZE", 744]]);
   assert.deepEqual(totals.feeItems.map((f) => f.by), ["operator", "seller"]);
+  assert.deepEqual(zones.map(({ name, averageRate }) => [name, averageRate]), [
+    ["Day", { net: 0.91, gross: 1.1193 }],
+    ["Night", { net: 0.46, gross: 0.5658 }],
+  ]);
+});
+
+test("Average zone rates use measured kWh and the VAT in effect for each tariff", () => {
+  const range = resolveRange({ view: "custom", from: "2026-03-01", to: "2026-03-03" }, at(2026, 3, 4), TZ);
+  const tariff = { zones: [{ id: "day", name: "Day", price: 1 }, { id: "night", name: "Night", price: 0.5 }],
+    defaultZone: "day", rules: [{ zone: "night", days: [1, 2, 3, 4, 5, 6, 7], from: 0, to: 6 }], fees: [] };
+  const tariffs = [
+    { ...tariff, id: "old", validTo: "2026-03-01", vat: 10 },
+    { ...tariff, id: "new", validFrom: "2026-03-02", validTo: "2026-03-02", vat: 20,
+      zones: [{ ...tariff.zones[0], price: 2 }, tariff.zones[1]] },
+  ];
+  const hours = [
+    { t: at(2026, 3, 1, 12), kwh: 1 },
+    { t: at(2026, 3, 2, 12), kwh: 3 },
+    { t: at(2026, 3, 2, 2), kwh: 0 },
+    { t: at(2026, 3, 3, 12), kwh: 2 },
+  ];
+  const run = () => analyze({ readings: [{ meter: { tariffs: [] }, hours }], tariffs, holidays: {}, range, timeZone: TZ, now: range.end });
+  assert.deepEqual(run().zones.map(({ name, averageRate }) => [name, averageRate]), [
+    ["Day", { net: 1.75, gross: 2.075 }],
+    ["Night", null],
+    ["", null],
+  ]);
+  hours[2].kwh = 0.005;
+  const night = run().zones.find((z) => z.name === "Night");
+  assert.equal(night.cost, 0);
+  assert.deepEqual(night.averageRate, { net: 0.5, gross: 0.6 });
 });
 
 test("Invoice lines are rounded per line and compared by invoice kind", () => {

@@ -6,7 +6,7 @@ import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, h
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.3.2";
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
   ["demo.house_energy", "Demo · House"],

@@ -3,7 +3,7 @@
   "config_flow": true,
   "single_config_entry": true,
   "name": "Energy Analyzer",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "documentation": "https://github.com/buuuudzik/HA-Energy-Analyzer",
   "issue_tracker": "https://github.com/buuuudzik/HA-Energy-Analyzer/issues",
   "dependencies": ["websocket_api", "recorder"],
