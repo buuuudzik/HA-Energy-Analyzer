@@ -6,7 +6,8 @@ import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, h
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.3";
+export const VERSION = "0.3.4";
+const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
   ["demo.house_energy", "Demo · House"],
@@ -78,6 +79,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       units: { energy: "kWh" },
     });
     return (result?.[entity] ?? [])
+      .filter((row) => row.change != null)
       .map((row) => ({ t: stamp(row.start), kwh: Number(row.change) }))
       .filter((row) => Number.isFinite(row.t) && Number.isFinite(row.kwh));
   }
@@ -87,18 +89,28 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     if (entity.startsWith("demo.")) return demoSeries(entity, start, Math.min(end, current), timeZone);
     if (start >= current) return [];
     const hours = new Map();
-    for (const row of await statistics(entity, start, end, "hour")) hours.set(row.t, row.kwh);
+    for (const row of await statistics(entity, start, end, "hour")) hours.set(row.t, row);
     // The last hour is compiled only after it ends, so 5-minute statistics fill the gap.
     if (end > current - 3 * HOUR) {
       const tail = Math.max(start, Math.max(...hours.keys(), 0) + HOUR);
       const until = Math.min(end, current);
-      if (tail < until)
+      if (tail < until) {
+        const samples = new Map();
         for (const row of await statistics(entity, tail, until, "5minute")) {
           const t = Math.floor(row.t / HOUR) * HOUR;
-          if (t >= tail - HOUR) hours.set(t, (hours.get(t) ?? 0) + row.kwh);
+          if (t < tail - HOUR || hours.has(t)) continue;
+          if (!samples.has(t)) samples.set(t, new Map());
+          samples.get(t).set(row.t, row.kwh);
         }
+        for (const [t, readings] of samples) {
+          const kwh = [...readings.values()].reduce((sum, value) => sum + value, 0);
+          const complete = t + HOUR <= until && Array.from({ length: 12 }, (_, i) => t + i * FIVE_MINUTES)
+            .every((slot) => readings.has(slot));
+          hours.set(t, { t, kwh, complete });
+        }
+      }
     }
-    return [...hours].map(([t, kwh]) => ({ t, kwh })).sort((a, b) => a.t - b.t);
+    return [...hours.values()].sort((a, b) => a.t - b.t);
   }
 
   function series(entity, start, end) {
@@ -122,7 +134,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     throw new Error("Unknown meter.");
   }
 
-  async function analysis(request = {}, includeMeterBreakdown = false) {
+  async function analysis(request = {}, forPanel = false) {
     const t = target(request.target);
     const view = VIEWS.includes(request.view) ? request.view : "billing";
     const offset = Number.isInteger(request.offset) && Math.abs(request.offset) <= 600 ? request.offset : 0;
@@ -131,7 +143,8 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     const readings = await Promise.all(t.meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
     const result = analyze({
       readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now(),
-      includeMeterBreakdown: includeMeterBreakdown && t.kind === "sum",
+      includeMeterBreakdown: forPanel && t.kind === "sum",
+      includeDailyUsage: forPanel,
     });
     return {
       ...result,

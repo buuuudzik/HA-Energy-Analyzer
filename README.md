@@ -1,4 +1,4 @@
-# Energy Analyzer 0.3.3
+# Energy Analyzer 0.3.4
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -18,6 +18,7 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 - **Billing day preview**: changing the billing day of a meter or sum immediately shows the dates and times of the current period, including its last minute.
 - **Analysis**: stacked charts by zone, kWh, share, energy cost, each per-kWh charge and fixed fee, VAT, the seller/operator split, total and a forecast for the current period. Use ‹ › to move between periods (for example month by month).
 - **Average rate per zone**: the analysis table shows net and gross rates per kWh, weighted by measured consumption over the selected period. It includes energy and other per-kWh charges, but not fixed fees.
+- **Daily usage by zone**: the analysis shows minimum, average and maximum kWh per day in each tariff zone. Only complete days in the selected period count; for a sum, every meter must have complete readings for the day.
 - **Costs by sub-meter and zone**: expand the details below a sum’s cost table to see kWh and net/gross costs for each sub-meter in each tariff zone. Fixed fees are shown separately. The analysis summary shows both the total and the cost without fixed fees.
 - **Invoices**: full (seller + distribution), seller-only or operator-only. Enter kWh per zone, the gross amount and invoice lines (name, zone, quantity, net price, VAT). The app compares them with measured values and the estimated cost of the matching part, and charts invoice history.
 - **PDF invoices**: drop a PDF invoice into the invoice form. The number, period, kWh per zone (from meter readings) and all lines are filled in automatically; check them and correct anything by hand before saving. The PDF is read in memory and never stored. Reading is heuristic (tested on Tauron invoices); scanned PDFs without a text layer must be entered manually.
@@ -80,6 +81,7 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 - **Raporty PDF**: **Zapisz raport PDF** tworzy raport rozliczenia z wykresami i zapisuje go w `/data/reports`. Zapisane raporty można później otworzyć lub pobrać dokładnie w wersji z chwili zapisu, bez ponownego generowania; nie wchodzą do kopii JSON.
 - **Stawki netto i brutto**: na karcie taryfy są widoczne obok siebie dla energii, opłat za kWh i opłat stałych. Brutto uwzględnia VAT danej taryfy. Karta pokazuje tylko dodatnie stawki; w edycji nadal są dostępne wszystkie wartości netto.
 - **Średnia stawka w strefie**: tabela analizy pokazuje stawkę za kWh netto i brutto w każdej strefie, ważoną zużyciem w wybranym okresie. Uwzględnia cenę energii i opłaty za kWh, ale nie opłaty stałe.
+- **Dobowe zużycie według strefy**: analiza pokazuje minimum, średnią i maksimum w kWh na dobę dla każdej strefy. Liczą się pełne doby z kompletem odczytów w wybranym okresie; dla sumy komplet musi być dostępny dla każdego licznika.
 - **Koszty według podlicznika i strefy**: pod tabelą kosztów sumy rozwiń szczegóły, aby zobaczyć kWh i koszty netto/brutto dla każdego podlicznika w każdej strefie. Opłaty stałe są oddzielnie. Podsumowanie analizy pokazuje koszt łączny i koszt bez opłat stałych.
 - **Podgląd okresu rozliczeniowego**: zmiana dnia w liczniku lub sumie od razu pokazuje daty i godziny bieżącego okresu, do ostatniej minuty włącznie.
 - **Święta**: polskie święta ustawowe liczone automatycznie (w tym Wielkanoc, Boże Ciało i Wigilia od 2025), plus własne dni.
@@ -94,6 +96,7 @@ Home-Assistant-App zur Analyse des Stromverbrauchs in Zeittarifen. Tarife werden
 Die Tarifkarte zeigt nur positive Netto- und Bruttopreise nebeneinander; alle Nettopreise bleiben bearbeitbar.
 Die Analyse zeigt je Zone den verbrauchsgewichteten Netto- und Bruttopreis pro kWh einschließlich variabler Entgelte, aber ohne Grundgebühren.
 Für Zählersummen lassen sich Verbrauch und Netto-/Bruttokosten je Unterzähler und Tarifzone aufklappen. Die Analyse zeigt zusätzlich die Kosten ohne Grundgebühren.
+Die Analyse zeigt Minimum, Mittelwert und Maximum des Tagesverbrauchs je Tarifzone. Es zählen nur ganze Tage mit vollständigen Messwerten aller ausgewählten Zähler.
 Beim Ändern des Abrechnungstags zeigt die Vorschau den aktuellen Zeitraum minutengenau an.
 
 ## Español
@@ -103,6 +106,7 @@ App de Home Assistant para analizar el consumo eléctrico con tarifas por franja
 La tarjeta de tarifa solo muestra los precios positivos sin y con IVA en paralelo; todos los precios sin IVA se pueden editar.
 El análisis muestra el precio medio por kWh sin y con IVA, ponderado por el consumo de cada franja e incluidos los cargos variables, pero no los fijos.
 En las sumas se puede desplegar el consumo y el coste sin y con IVA por subcontador y franja. El análisis muestra también el coste sin cargos fijos.
+El análisis muestra el consumo diario mínimo, medio y máximo por franja. Solo cuentan los días completos con todas las lecturas de los contadores seleccionados.
 Al cambiar el día de facturación, la vista previa muestra el periodo actual con precisión de un minuto.
 
 ## Français
@@ -112,6 +116,7 @@ App Home Assistant pour analyser la consommation électrique en tarification hor
 La fiche tarifaire n’affiche que les prix positifs HT et TTC côte à côte ; tous les prix restent modifiables HT.
 L’analyse affiche les prix moyens par kWh HT et TTC par plage, pondérés par la consommation, avec les frais variables mais hors frais fixes.
 Pour les sommes de compteurs, un détail dépliable indique la consommation et les coûts HT/TTC par sous-compteur et plage. L’analyse indique aussi le coût hors frais fixes.
+L’analyse affiche la consommation quotidienne minimale, moyenne et maximale par plage. Seuls les jours entiers avec des relevés complets pour tous les compteurs sélectionnés sont pris en compte.
 En modifiant le jour de facturation, l’aperçu indique la période en cours à la minute près.
 
 ## Italiano
@@ -121,6 +126,7 @@ App Home Assistant per analizzare i consumi elettrici con tariffe a fasce orarie
 La scheda tariffaria mostra solo i prezzi positivi netti e lordi affiancati; tutti i prezzi netti restano modificabili.
 L’analisi mostra la tariffa media netta e lorda per kWh di ogni fascia, ponderata per il consumo, con gli oneri variabili ma senza quote fisse.
 Per le somme si possono visualizzare consumi e costi netti e lordi per sottocontatore e fascia. L’analisi mostra anche il costo senza quote fisse.
+L’analisi mostra il consumo giornaliero minimo, medio e massimo per fascia. Contano solo i giorni interi con letture complete di tutti i contatori selezionati.
 Modificando il giorno di fatturazione, l’anteprima mostra il periodo corrente con precisione al minuto.
 
 ## Português
@@ -129,4 +135,5 @@ App do Home Assistant para analisar o consumo elétrico em tarifas bi-horárias.
 O cartão da tarifa mostra apenas os preços positivos sem e com IVA lado a lado; todos os preços continuam editáveis sem IVA.
 A análise mostra a tarifa média por kWh sem e com IVA, ponderada pelo consumo em cada período tarifário, incluindo os encargos variáveis, mas sem taxas fixas.
 Nas somas é possível expandir o consumo e os custos sem e com IVA por subcontador e período. A análise mostra também o custo sem taxas fixas.
+A análise mostra o consumo diário mínimo, médio e máximo por período tarifário. Só contam os dias completos com todas as leituras dos contadores selecionados.
 Ao alterar o dia de faturação, a pré-visualização mostra o período atual com precisão ao minuto.

@@ -207,6 +207,19 @@ function meterCostBreakdown(a) {
   </details>`;
 }
 
+function dailyUsageCard({ days, possibleDays, zones }) {
+  const count = t("dailyUsageCoverage", number(lang, days, 0), number(lang, possibleDays, 0));
+  return `<section class="card daily-usage">
+    <h3>${icon("bolt")}${t("dailyUsage")}</h3>
+    ${days ? `<div class="scroll"><table class="zones" aria-describedby="daily-usage-coverage">
+      <thead><tr><th scope="col">${t("zone")}</th><th scope="col">${t("minimum")}</th><th scope="col">${t("average")}</th><th scope="col">${t("maximum")}</th></tr></thead>
+      <tbody>${zones.map((z) => `<tr><th scope="row"><i class="dot" style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</th>
+        <td>${number(lang, z.min, 2)}</td><td><strong>${number(lang, z.average, 2)}</strong></td><td>${number(lang, z.max, 2)}</td></tr>`).join("")}</tbody>
+    </table></div>` : `<p class="muted">${t("dailyUsageEmpty")}</p>`}
+    ${possibleDays ? `<p class="hint" id="daily-usage-coverage">${esc(count)}</p>` : ""}
+  </section>`;
+}
+
 function analysisBody(a) {
   const total = a.totals.kwh;
   const zones = a.zones.filter((z) => z.kwh > 0 || a.zones.length <= 4);
@@ -224,6 +237,7 @@ function analysisBody(a) {
   </section>
   <section class="card chart">${chartSvg(a, lang, { width: chartWidth(), height: chartWidth() < 500 ? 200 : 240 })}
     <div class="legend">${zones.map((z) => `<span><i style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</span>`).join("")}</div></section>
+  ${a.dailyUsage ? dailyUsageCard(a.dailyUsage) : ""}
   <section class="card"><div class="scroll"><table class="zones analysis-costs" aria-describedby="average-rate-hint"><thead><tr>
     <th scope="col">${t("zone")}</th><th scope="col">kWh</th><th scope="col">${t("share")}</th>
     <th scope="col">${t("averageRate")} <span class="rate-line">(${esc(a.currency)}/kWh)</span></th><th scope="col">${t("cost")}</th>

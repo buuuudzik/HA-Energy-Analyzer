@@ -7,7 +7,7 @@ import { localTime, HOUR } from "./tariff.mjs";
 const TZ = "Europe/Warsaw";
 const NOW = localTime(2026, 3, 20, 12, TZ) + 30 * 60000;
 
-function fakeHa({ connected = true, withoutReadings = [] } = {}) {
+function fakeHa({ connected = true, withoutReadings = [], currentTime = NOW, missingChange = null } = {}) {
   const calls = [];
   return {
     calls,
@@ -31,8 +31,8 @@ function fakeHa({ connected = true, withoutReadings = [] } = {}) {
         const rows = [];
         if (withoutReadings.includes(id)) return { [id]: rows };
         if (data.period === "hour")
-          for (let t = start; t < end && t + HOUR <= NOW - HOUR; t += HOUR) rows.push({ start: t, change: 1 });
-        else for (let t = start; t < end; t += 300000) rows.push({ start: new Date(t).toISOString(), change: 0.05 });
+          for (let t = start; t < end && t + HOUR <= currentTime - HOUR; t += HOUR) rows.push({ start: t, change: t === missingChange ? null : 1 });
+        else for (let t = start; t < end; t += 300000) rows.push({ start: new Date(t).toISOString(), change: t === missingChange ? null : 0.05 });
         return { [id]: rows };
       }
       if (type === "energy_analyzer/status") return { version: VERSION };
@@ -41,12 +41,12 @@ function fakeHa({ connected = true, withoutReadings = [] } = {}) {
   };
 }
 
-function memoryRuntime(ha = fakeHa()) {
+function memoryRuntime(ha = fakeHa(), currentTime = NOW) {
   const files = new Map();
   const runtime = createRuntime({
     ha,
     file: "/data/ea.json",
-    now: () => NOW,
+    now: () => currentTime,
     timeZone: TZ,
     write: async (path, content) => files.set(path, content),
     move: async (from, to) => { files.set(to, files.get(from)); files.delete(from); },
@@ -83,8 +83,23 @@ test("analysis reads hourly statistics and fills the current hour", async () => 
   const widget = await runtime.widgetAnalysis({ target: "ab", view: "today" });
   assert.deepEqual(widget.entities, ["sensor.a", "sensor.b"]);
   assert.equal(widget.meterBreakdown, undefined);
+  assert.equal(widget.dailyUsage, undefined);
   await assert.rejects(runtime.analysis({ target: "nope" }));
   await runtime.stop();
+});
+
+test("Only a complete set of five-minute readings counts toward a daily summary", async () => {
+  const midnight = localTime(2026, 3, 20, 0, TZ);
+  for (const missingChange of [null, midnight - 300000, midnight - 2 * HOUR]) {
+    const { runtime } = memoryRuntime(fakeHa({ currentTime: midnight, missingChange }), midnight);
+    await runtime.start();
+    await runtime.configure(config);
+    const result = await runtime.analysis({ target: "a", view: "today", offset: -1 });
+    assert.equal(result.dailyUsage.possibleDays, 1);
+    assert.equal(result.dailyUsage.days, missingChange === null ? 1 : 0);
+    if (missingChange === null) assert.equal(result.dailyUsage.zones[0].average, 23.6);
+    await runtime.stop();
+  }
 });
 
 test("sum analysis breaks down net and gross zone costs using each meter's tariff and the sum's range", async () => {
@@ -180,6 +195,8 @@ test("HTTP API saves, exports and restores the configuration", async (t) => {
   assert.equal(analysis.entities, undefined);
   assert.equal(analysis.from, "2026-03-01");
   assert.deepEqual(analysis.meterBreakdown.map((meter) => meter.name), ["A", "B"]);
+  assert.deepEqual([analysis.dailyUsage.days, analysis.dailyUsage.possibleDays], [19, 19]);
+  assert.equal(analysis.dailyUsage.zones[0].average, 48);
 
   const backup = await (await fetch(url + "api/backup")).json();
   assert.equal(backup.app, "energy_analyzer");

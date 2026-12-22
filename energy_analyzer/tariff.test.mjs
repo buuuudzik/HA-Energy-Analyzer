@@ -217,3 +217,44 @@ test("Cost without fixed fees is rounded after adding energy and per-kWh charges
   assert.equal(totals.variableCost, 0.01);
   assert.equal(totals.total, 1.01);
 });
+
+test("Daily zone min, average and max include zero-use days and exclude gaps from any meter", () => {
+  const tariff = tariffTemplate("G12w", "en");
+  const now = at(2026, 3, 10, 12);
+  const range = resolveRange({ view: "custom", from: "2026-03-06", to: "2026-03-10" }, now, TZ);
+  const hours = [];
+  for (let t = range.start; t < now; t += HOUR) {
+    const { day } = parts(t, TZ);
+    hours.push({ t, kwh: day === 6 ? 1 : day === 7 ? 0 : day === 9 ? 2 : 10 });
+  }
+  const other = hours
+    .filter(({ t }) => t !== at(2026, 3, 8, 11))
+    .map(({ t, kwh }) => ({ t, kwh: kwh / 2 }));
+  const run = (range) => analyze({
+    readings: [{ meter: {}, hours }, { meter: {}, hours: other }],
+    tariffs: [tariff], holidays: {}, range, timeZone: TZ, now, includeDailyUsage: true,
+  }).dailyUsage;
+  const result = run(range);
+  assert.deepEqual([result.days, result.possibleDays], [3, 4]);
+  assert.deepEqual(result.zones.map(({ name, min, average, max }) => [name, min, average, max]), [
+    ["Day", 0, 21, 42], ["Night", 0, 15, 30],
+  ]);
+  assert.deepEqual(run({ ...range, bucket: "month" }), result);
+});
+
+test("Daily zone statistics count both DST day lengths without extrapolating partial ranges", () => {
+  const tariff = { zones: [{ id: "flat", name: "All", price: 1 }], rules: [], fees: [] };
+  for (const [month, day, expected] of [[3, 29, 23], [10, 25, 25]]) {
+    const start = at(2026, month, day), end = at(2026, month, day + 1);
+    const range = resolveRange({ view: "today" }, start, TZ);
+    const hours = Array.from({ length: expected }, (_, i) => ({ t: start + i * HOUR, kwh: 1 }));
+    const run = (range, now, hours) => analyze({
+      readings: [{ meter: {}, hours }], tariffs: [tariff], holidays: {}, range, timeZone: TZ, now, includeDailyUsage: true,
+    }).dailyUsage;
+    assert.deepEqual(run(range, end, hours).zones.map(({ min, average, max }) => [min, average, max]), [[expected, expected, expected]]);
+    assert.deepEqual(run({ ...range, start: start + HOUR }, end, hours), { days: 0, possibleDays: 0, zones: [] });
+    assert.deepEqual(run(range, end - 1, hours), { days: 0, possibleDays: 0, zones: [] });
+    const incomplete = [...hours.slice(1), hours[1]];
+    assert.deepEqual(run(range, end, incomplete), { days: 0, possibleDays: 1, zones: [] });
+  }
+});

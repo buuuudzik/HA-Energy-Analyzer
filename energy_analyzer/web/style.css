@@ -125,6 +125,8 @@ table.zones tr.sum td { font-weight: 600; border-bottom: 0; }
 .analysis-costs td:first-child { overflow-wrap: anywhere; }
 .analysis-costs td:not(:first-child) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .analysis-costs .rate-line { display: block; white-space: nowrap; }
+.daily-usage tbody th { color: var(--text); overflow-wrap: anywhere; }
+.daily-usage td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .meter-breakdown { margin-top: .75rem; border-top: 1px solid var(--line); }
 .meter-breakdown summary { color: var(--text); font-weight: 600; padding: .5rem 0; }
 .meter-breakdown .scroll + .scroll { margin-top: 1rem; }

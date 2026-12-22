@@ -249,9 +249,40 @@ function feesBetween(meter, tariffs, start, end, timeZone, visit) {
   return total;
 }
 
+function elapsedDays(range, until, timeZone) {
+  const days = new Map();
+  const [year, month, day] = splitKey(range.from);
+  let start = localTime(year, month, day, 0, timeZone);
+  for (let d = day; start < until; d++) {
+    const end = localTime(year, month, d + 1, 0, timeZone);
+    if (end > until) break;
+    // Recorder timestamps are aligned to UTC hours and classified by their local start date.
+    const expectedHours = Math.ceil(end / HOUR) - Math.ceil(start / HOUR);
+    if (start >= range.start && expectedHours > 0)
+      days.set(dateKey(year, month, d), { expectedHours, completeMeters: 0, kwh: new Map() });
+    start = end;
+  }
+  return days;
+}
+
+function dailySummary(days, meterCount, zones) {
+  const complete = meterCount ? [...days.values()].filter((day) => day.completeMeters === meterCount) : [];
+  return {
+    days: complete.length,
+    possibleDays: days.size,
+    zones: complete.length ? [...zones.values()].map(({ name, color }) => {
+      const values = complete.map((day) => day.kwh.get(name) ?? 0);
+      return {
+        name, color, min: round(Math.min(...values)), max: round(Math.max(...values)),
+        average: round(values.reduce((sum, value) => sum + value, 0) / complete.length),
+      };
+    }) : [],
+  };
+}
+
 // readings: [{meter, hours: [{t, kwh}]}]. Prices are net; costs include the tariff VAT.
 // Fixed fees accrue per hour until `now`.
-export function analyze({ readings, tariffs, holidays, range, timeZone, now, includeMeterBreakdown = false }) {
+export function analyze({ readings, tariffs, holidays, range, timeZone, now, includeMeterBreakdown = false, includeDailyUsage = false }) {
   const buckets = bucketList(range, timeZone);
   const index = new Map(buckets.map((b) => [b.key, b]));
   for (const b of buckets) Object.assign(b, { kwh: {}, total: 0, cost: 0 });
@@ -277,19 +308,31 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
   const meterBreakdown = includeMeterBreakdown ? [] : null;
   let energyCost = 0, chargeCost = 0, net = 0, kwh = 0, latest = 0;
   const until = Math.min(range.end, now);
+  const days = includeDailyUsage ? elapsedDays(range, until, timeZone) : null;
   for (const { meter, hours } of readings) {
     const meterZones = meterBreakdown ? new Map() : null;
+    const hoursByDay = days?.size ? new Map() : null;
     let hasReadings = false, fixedNet = 0, fixedGross = 0;
     if (meterZones)
       for (const tariff of withinRange)
         if (eligible(meter, tariff))
           for (const z of tariff.zones) zone(meterZones, z);
-    for (const { t, kwh: value } of hours) {
+    for (const { t, kwh: value, complete } of hours) {
       if (t < range.start || t >= range.end || !Number.isFinite(value)) continue;
       const p = parts(t, timeZone), key = dateKey(p.year, p.month, p.day);
       const tariff = tariffFor(tariffs, meter.tariffs, key);
       const z = tariff ? zoneAt(tariff, p, isHoliday(key, holidays)) : undefined;
       const factor = vatFactor(tariff), entry = zone(zones, z);
+      const daily = hoursByDay && days.get(key);
+      if (daily && complete !== false && t % HOUR === 0 && t + HOUR <= now) {
+        let seen = hoursByDay.get(key);
+        if (!seen) hoursByDay.set(key, seen = new Set());
+        if (!seen.has(t)) {
+          seen.add(t);
+          daily.kwh.set(entry.name, (daily.kwh.get(entry.name) ?? 0) + value);
+          if (seen.size === daily.expectedHours) daily.completeMeters++;
+        }
+      }
       const energy = value * (z?.price ?? 0), energyGross = energy * factor;
       let costNet = energy, cost = energyGross;
       by.seller += energyGross;
@@ -356,6 +399,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
     ...range,
     timeZone,
     ...(meterBreakdown && { meterBreakdown }),
+    ...(days && { dailyUsage: dailySummary(days, readings.length, zones) }),
     zones: [...zones.values()].map(({ name, color, kwh, cost, variableNet, variableGross }) => ({
       name, color, kwh: round(kwh), cost: round(cost, 2),
       averageRate: name && kwh > 0 ? { net: round(variableNet / kwh, 5), gross: round(variableGross / kwh, 5) } : null,
