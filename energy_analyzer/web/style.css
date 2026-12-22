@@ -77,7 +77,7 @@ button, .button { display: inline-flex; align-items: center; gap: .4rem; padding
 button:hover:not(:disabled), .button:hover { border-color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-button.ghost { background: none; border-color: transparent; }
+button.ghost, .button.ghost { background: none; border-color: transparent; }
 button.icon-only { padding: .35rem; }
 select, input { padding: .42rem .55rem; min-width: 0; }
 input[type=color] { width: 2.4rem; height: 2.2rem; padding: .15rem; }
@@ -187,3 +187,19 @@ dialog [role=alert] { padding: 0 1rem; }
 .invoice-lines summary { cursor: pointer; padding: .3rem 0; }
 .invoice-lines button { margin-top: .5rem; }
 .scroll { overflow-x: auto; }
+.settlement .grid.summary { margin: .6rem 0; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
+.settlement .stat { background: var(--bg); border-radius: 10px; padding: .6rem .8rem; }
+.explain { margin: .4rem 0 .8rem; }
+.explain-row { display: grid; grid-template-columns: minmax(80px, 140px) 1fr auto; gap: .7rem; align-items: center; margin: .35rem 0; }
+.explain-row > span { display: flex; align-items: center; gap: .35rem; font-weight: 600; }
+.explain-row small { white-space: nowrap; color: var(--muted); }
+.explain-bar { position: relative; display: flex; height: 16px; border-radius: 4px; overflow: hidden; }
+.explain-bar .bill { position: absolute; inset: 0 auto 0 0; background: var(--line); border-right: 2px solid var(--text); }
+.explain-bar i { position: relative; height: 100%; }
+.legend i.rest { background: var(--line); }
+.zone-rows .zone-kwh { align-items: center; }
+.zone-rows .zone-kwh .grow { display: flex; align-items: center; gap: .35rem; min-width: 120px; }
+.report-list { list-style: none; margin: .3rem 0 0; padding: 0; }
+.report-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; padding: .35rem 0; border-top: 1px solid var(--line); }
+.report-list li > span:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+@media (max-width: 640px) { .explain-row { grid-template-columns: 1fr; gap: .2rem; } }

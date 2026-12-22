@@ -377,3 +377,65 @@ export function compareInvoice(invoice, analysis) {
       : round(Math.min(1, Math.max(0, (analysis.measuredUntil - analysis.start) / (analysis.end - analysis.start))), 3),
   };
 }
+
+// Energy-dependent cost of a period for the given invoice kind; fixed fees belong to the main connection.
+export function variableCost(totals, kind = "full") {
+  const charges = (by) => totals.chargeItems.filter((c) => !by || c.by === by).reduce((a, c) => a + c.amount, 0);
+  const value = kind === "seller" ? totals.energyCost + charges("seller") : kind === "operator" ? charges("operator") : totals.energyCost + charges();
+  return round(value, 2);
+}
+
+const ratio = (a, b) => (b > 0 ? round(a / b, 4) : null);
+
+// Explains an operator bill with sub-meters. combined: analysis of all meters together,
+// parts: [{meter, analysis}] per meter for the breakdown.
+export function settle(settlement, combined, parts) {
+  const kind = settlement.kind ?? "full";
+  const names = [...new Set([...settlement.zones.map((z) => z.name), ...combined.zones.filter((z) => z.kwh).map((z) => z.name)])];
+  const zones = names.map((name) => {
+    const s = settlement.zones.find((z) => z.name === name), c = combined.zones.find((z) => z.name === name);
+    const invoiced = s?.kwh ?? 0, production = s?.production ?? 0, measured = c?.kwh ?? 0;
+    return {
+      name, color: c?.color ?? "#9aa7b1", invoiced, production, billed: round(Math.max(0, invoiced - production)),
+      measured, unexplained: round(invoiced - measured), share: ratio(measured, invoiced),
+    };
+  });
+  const sum = (key) => round(zones.reduce((a, z) => a + z[key], 0));
+  const invoiced = sum("invoiced"), measured = sum("measured"), billed = sum("billed");
+  const meters = parts.map(({ meter, analysis }) => ({
+    id: meter.id,
+    name: meter.name,
+    kwh: analysis.totals.kwh,
+    zones: Object.fromEntries(analysis.zones.filter((z) => z.kwh).map((z) => [z.name, z.kwh])),
+    cost: variableCost(analysis.totals, kind),
+    share: ratio(analysis.totals.kwh, invoiced),
+  }));
+  const cost = round(meters.reduce((a, m) => a + m.cost, 0), 2);
+  const amount = settlement.amount ?? null;
+  const keys = combined.buckets.map((b) => b.key);
+  return {
+    id: settlement.id,
+    number: settlement.number,
+    issued: settlement.issued,
+    kind,
+    from: settlement.from,
+    to: settlement.to,
+    note: settlement.note,
+    zones,
+    meters,
+    totals: {
+      invoiced, production: sum("production"), billed, measured,
+      unexplained: round(invoiced - measured), share: ratio(measured, invoiced),
+      amount, cost, costShare: amount == null ? null : ratio(cost, amount),
+      unexplainedCost: amount == null ? null : round(amount - cost, 2),
+      unitPrice: amount == null ? null : ratio(amount, billed || invoiced),
+    },
+    bucket: combined.bucket,
+    buckets: combined.buckets.map((b, i) => ({
+      key: b.key, label: b.label, total: b.total,
+      meters: parts.map(({ analysis }) => analysis.buckets.find((x) => x.key === keys[i])?.total ?? 0),
+    })),
+    coverage: combined.measuredUntil == null ? 0
+      : round(Math.min(1, Math.max(0, (combined.measuredUntil - combined.start) / (combined.end - combined.start))), 3),
+  };
+}

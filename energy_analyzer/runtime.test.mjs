@@ -22,7 +22,10 @@ function fakeHa({ connected = true } = {}) {
         return [
           { entity_id: "sensor.grid", attributes: { friendly_name: "Grid", device_class: "energy", unit_of_measurement: "kWh", state_class: "total_increasing" } },
           { entity_id: "sensor.temperature", attributes: { unit_of_measurement: "°C" } },
+          { entity_id: "sensor.import", attributes: { friendly_name: "Import", unit_of_measurement: "kWh" } },
+          { entity_id: "sensor.raw", attributes: { friendly_name: "Raw", unit_of_measurement: "Wh" } },
         ];
+      if (type === "recorder/list_statistic_ids") return [{ statistic_id: "sensor.import" }, { statistic_id: "sensor.grid" }];
       if (type === "recorder/statistics_during_period") {
         const id = data.statistic_ids[0], start = Date.parse(data.start_time), end = Date.parse(data.end_time);
         const rows = [];
@@ -47,6 +50,8 @@ function memoryRuntime(ha = fakeHa()) {
     write: async (path, content) => files.set(path, content),
     move: async (from, to) => { files.set(to, files.get(from)); files.delete(from); },
     read: async (path) => { if (!files.has(path)) throw Object.assign(new Error("missing"), { code: "ENOENT" }); return files.get(path); },
+    remove: async (path) => { if (!files.delete(path)) throw Object.assign(new Error("missing"), { code: "ENOENT" }); },
+    makeDir: async () => {},
   });
   return { runtime, files, ha };
 }
@@ -85,7 +90,7 @@ test("panel data lists energy entities and holidays", async () => {
   const panel = await runtime.panel();
   assert.equal(panel.connected, true);
   assert.equal(panel.today, "2026-03-20");
-  assert.deepEqual(panel.entities.filter((e) => !e.demo).map((e) => [e.id, e.statistics]), [["sensor.grid", true]]);
+  assert.deepEqual(panel.entities.filter((e) => !e.demo).map((e) => [e.id, e.statistics]), [["sensor.grid", true], ["sensor.import", true], ["sensor.raw", false]]);
   assert.ok(panel.holidays[2026].includes("2026-04-06"));
 });
 
@@ -105,6 +110,8 @@ test("demo works offline and keeps user items", async () => {
   assert.ok(view.targets.every((t) => t.entities.length));
   const invoices = await runtime.invoices();
   assert.ok(invoices[0].zones.length >= 2);
+  const [settlement] = await runtime.settlements();
+  assert.ok(settlement.totals.share > 0.8 && settlement.totals.share < 1);
 });
 
 test("HTTP API saves, exports and restores the configuration", async (t) => {
@@ -151,4 +158,40 @@ test("non-ingress clients are rejected", async (t) => {
   await new Promise((resolve) => server.once("listening", resolve));
   const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/status");
   assert.equal(response.status, 403);
+});
+
+test("settlements explain a bill with sub-meters and reports are stored as snapshots", async (t) => {
+  const { runtime, files } = memoryRuntime();
+  await runtime.start();
+  await runtime.configure({ ...config, settlements: [{ id: "s1", number: "OSD/1", from: "2026-03-01", to: "2026-03-10", kind: "full", zones: [{ name: "All", kwh: 500, production: 20 }], meters: ["a", "b"], amount: 700 }] });
+  const [result] = await runtime.settlements();
+  // Ten full days of 1 kWh per hour on each meter.
+  assert.equal(result.totals.measured, 480);
+  assert.equal(result.totals.share, 0.96);
+  assert.equal(result.zones[0].billed, 480);
+  assert.deepEqual(result.meters.map((m) => [m.id, m.kwh, m.cost]), [["a", 240, 240], ["b", 240, 240]]);
+  assert.equal(result.totals.cost, 480);
+  assert.equal(result.totals.costShare, 0.6857);
+  assert.equal(result.buckets.length, 10);
+
+  const server = createApp(runtime, { local: true, home: "/nonexistent" }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((resolve) => server.once("listening", resolve));
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  let response = await fetch(url + "api/reports", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settlement: "s1", language: "pl" }) });
+  const entry = await response.json();
+  assert.match(entry.id, /^[a-f0-9]{16}$/);
+  assert.ok(files.get("/data/reports/" + entry.id + ".pdf").subarray(0, 5).equals(Buffer.from("%PDF-")));
+  // Changing the settlement later does not alter the saved report.
+  await runtime.configure({ ...config, settlements: [] });
+  const list = await (await fetch(url + "api/reports")).json();
+  assert.equal(list[0].report.totals.measured, 480);
+  response = await fetch(url + "api/reports/" + entry.id + ".pdf?download");
+  assert.equal(response.headers.get("content-type"), "application/pdf");
+  assert.match(response.headers.get("content-disposition"), /^attachment; filename="energy-analyzer-OSD_1-/);
+  assert.equal((await fetch(url + "api/reports/../ea.json")).status, 404);
+  assert.equal((await fetch(url + "api/reports/0123456789abcdef.pdf")).status, 400);
+  assert.deepEqual(await (await fetch(url + "api/reports/" + entry.id, { method: "DELETE" })).json(), []);
+  assert.equal(files.has("/data/reports/" + entry.id + ".pdf"), false);
+  await assert.rejects(runtime.saveReport({ settlement: "s1" }), /Unknown settlement/);
 });

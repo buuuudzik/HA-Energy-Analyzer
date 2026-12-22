@@ -11,6 +11,8 @@ const paths = {
   meters: "M12 13l4-4M3.5 17a9 9 0 1 1 17 0M12 13h.01",
   tariffs: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
   invoices: "M6 2h12v20l-3-2-3 2-3-2-3 2V2ZM9 7h6M9 11h6M9 15h4",
+  settlements: "M9 3h6v4H9zM7 5H4v16h16V5h-3M8 14l3 3 5-6",
+  open: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z",
   plus: "M12 5v14M5 12h14",
   edit: "M4 20h4L19 9l-4-4L4 16v4ZM14 6l4 4",
@@ -33,7 +35,7 @@ const icon = (name) =>
 
 let data, lang = "en-US";
 const t = (key, ...args) => translate(lang, key, ...args);
-const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, request: 0, invoices: null, invoiceFilter: "", widgets: null };
+const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, request: 0, invoices: null, invoiceFilter: "", widgets: null, settlements: null, reports: null };
 
 function haLanguage() {
   try {
@@ -73,6 +75,7 @@ async function saveConfig(next, message = t("saved")) {
   applyData(await api("api/config", { method: "PUT", body: JSON.stringify(next) }));
   state.analysis = null;
   state.invoices = null;
+  state.settlements = null;
   toast(message);
   render();
 }
@@ -91,18 +94,18 @@ function slug(name, taken) {
   while (taken.has(id)) id = base + "_" + i++;
   return id;
 }
-const allIds = () => new Set([...data.config.meters, ...data.config.sums, ...data.config.tariffs, ...data.config.invoices].map((x) => x.id));
+const allIds = () => new Set([...data.config.meters, ...data.config.sums, ...data.config.tariffs, ...data.config.invoices, ...data.config.settlements].map((x) => x.id));
 
 // ---------- layout ----------
 function render() {
-  const tabs = ["analysis", "meters", "tariffs", "invoices", "settings"];
+  const tabs = ["analysis", "meters", "tariffs", "invoices", "settlements", "settings"];
   if (!tabs.includes(state.tab)) state.tab = "analysis";
   $("header").innerHTML = `<div class="brand"><img src="icon.svg" alt=""><strong>Energy Analyzer</strong>
     ${data.connected || data.config.meters.every((m) => m.entity.startsWith("demo.")) ? "" : `<span class="pill warn">${icon("alert")}${t("disconnected")}</span>`}</div>
     <nav>${tabs.map((tab) => `<button data-tab="${tab}" ${tab === state.tab ? 'aria-current="page"' : ""}>${icon(tab)}<span>${t(tab)}</span></button>`).join("")}</nav>`;
   $$("header [data-tab]").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; location.hash = state.tab; render(); }));
   const main = $("main");
-  ({ analysis: renderAnalysis, meters: renderMeters, tariffs: renderTariffs, invoices: renderInvoices, settings: renderSettings })[state.tab](main);
+  ({ analysis: renderAnalysis, meters: renderMeters, tariffs: renderTariffs, invoices: renderInvoices, settlements: renderSettlements, settings: renderSettings })[state.tab](main);
 }
 
 const chartWidth = () => Math.min(1100, ($("main").clientWidth || 720) - 34);
@@ -121,6 +124,7 @@ async function loadDemo() {
     applyData(await api("api/demo", { method: "POST", body: JSON.stringify({ language: lang }) }));
     state.analysis = null;
     state.invoices = null;
+    state.settlements = null;
     state.target = "house_total";
     state.tab = "analysis";
     location.hash = "analysis";
@@ -842,6 +846,222 @@ function invoiceDialog(invoice) {
       form.amount.value = result.lines.length || result.amount == null ? "" : result.amount;
       refreshZones(values, true);
       status.textContent = t("pdfRead", result.lines.length);
+    } catch (error) {
+      status.classList.add("error");
+      status.textContent = error.message;
+    }
+  }
+  $("[name=pdf]", form).onchange = (e) => loadPdf(e.target.files[0]);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); loadPdf(e.dataTransfer.files[0]); };
+  measured();
+}
+
+// ---------- settlements ----------
+const METER_COLORS = ["#2f7fd8", "#20a37a", "#e2742b", "#8e5bd8", "#d94f70", "#00a5c8", "#b59a00", "#6b8e23"];
+const pct = (value) => (value == null ? "—" : number(lang, value * 100, 1) + " %");
+const meterName = (id) => data.config.meters.find((m) => m.id === id)?.name ?? id;
+
+function explainBars(r) {
+  const scale = Math.max(1, ...r.zones.map((z) => Math.max(z.invoiced, z.measured)));
+  return `<div class="explain">${r.zones.map((z) => `<div class="explain-row"><span><i class="dot" style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</span>
+    <div class="explain-bar"><b class="bill" style="width:${(z.invoiced / scale) * 100}%"></b>${r.meters.map((m, i) => `<i style="width:${((m.zones[z.name] ?? 0) / scale) * 100}%;background:${METER_COLORS[i % METER_COLORS.length]}" title="${esc(m.name)} · ${number(lang, m.zones[z.name] ?? 0, 1)} kWh"></i>`).join("")}</div>
+    <small>${number(lang, z.measured, 0)} / ${number(lang, z.invoiced, 0)} kWh · <strong>${pct(z.share)}</strong></small></div>`).join("")}
+    <div class="legend">${r.meters.map((m, i) => `<span><i style="background:${METER_COLORS[i % METER_COLORS.length]}"></i>${esc(m.name)}</span>`).join("")}<span><i class="rest"></i>${t("unexplained")}</span></div></div>`;
+}
+
+function reportRows(list) {
+  return list.map((e) => `<li><span>${icon("invoices")}${new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(e.created))}
+      <small class="muted">${esc(e.report.number || "")} ${day(lang, e.report.from)} – ${day(lang, e.report.to)} · ${t("explained")} ${pct(e.report.totals.share)}</small></span>
+    <span class="row"><a class="button ghost" href="api/reports/${e.id}.pdf" target="_blank" rel="noopener">${icon("open")}${t("open")}</a>
+    <a class="button ghost" href="api/reports/${e.id}.pdf?download" download>${icon("download")}${t("download")}</a>
+    <button class="ghost icon-only" data-del-report="${e.id}" aria-label="${t("delete")}">${icon("trash")}</button></span></li>`).join("");
+}
+
+function renderSettlements(main) {
+  const c = data.config;
+  const results = new Map((state.settlements ?? []).map((x) => [x.id, x]));
+  const reports = state.reports ?? [];
+  const known = new Set(c.settlements.map((s) => s.id));
+  const orphans = reports.filter((r) => !known.has(r.settlement));
+  main.innerHTML = `<section class="section-head"><h2>${icon("settlements")}${t("settlements")}</h2>
+    <button class="primary" data-add ${c.meters.length ? "" : "disabled"}>${icon("plus")}${t("addSettlement")}</button></section>
+  <p class="hint">${t("settlementHint")}</p>
+  ${c.settlements.length ? c.settlements.map((s) => {
+    const r = results.get(s.id), tot = r?.totals, saved = reports.filter((x) => x.settlement === s.id);
+    return `<article class="card invoice settlement"><header><h3>${esc(s.number || t("settlement"))} <small class="muted">${day(lang, s.from)} – ${day(lang, s.to)} · ${kindLabel(s.kind)}</small></h3><div>
+      <button class="ghost icon-only" data-edit="${esc(s.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
+      <button class="ghost icon-only" data-del="${esc(s.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
+      <p class="muted small">${icon("meters")}${t("subMeters")}: ${s.meters.map((m) => esc(meterName(m))).join(", ")}</p>
+      ${!r ? `<p class="muted">${t("loading")}</p>` : r.error ? `<p class="error">${esc(r.error)}</p>` : `
+      <div class="grid summary">
+        <div class="stat"><small>${t("invoiced")}</small><strong>${number(lang, tot.invoiced, 0)} <span>kWh</span></strong>${tot.production ? `<small class="muted">${t("billedNet")} ${number(lang, tot.billed, 0)} kWh</small>` : ""}</div>
+        <div class="stat"><small>${t("measured")}</small><strong>${number(lang, tot.measured, 0)} <span>kWh</span></strong><small class="muted">${t("unexplained")} ${number(lang, tot.unexplained, 0)} kWh</small></div>
+        <div class="stat forecast"><small>${t("explained")}</small><strong>${pct(tot.share)}</strong>${tot.amount != null ? `<small class="muted">${t("costShare")} ${pct(tot.costShare)}</small>` : ""}</div>
+        <div class="stat"><small>${t("estimatedCost")}</small><strong>${money(lang, tot.cost, c.currency)}</strong>${tot.amount != null ? `<small class="muted">${t("grossAmount")} ${money(lang, tot.amount, c.currency)}</small>` : ""}</div>
+      </div>
+      ${explainBars(r)}
+      <div class="scroll"><table class="zones"><thead><tr><th>${t("zone")}</th><th>${t("invoiced")}</th><th>${t("production")}</th><th>${t("measured")}</th><th>${t("unexplained")}</th><th>${t("explained")}</th></tr></thead><tbody>
+        ${r.zones.map((z) => `<tr><td>${esc(zoneName(lang, z.name))}</td><td>${number(lang, z.invoiced, 1)}</td><td>${z.production ? number(lang, z.production, 1) : "—"}</td><td>${number(lang, z.measured, 1)}</td><td>${number(lang, z.unexplained, 1)}</td><td>${pct(z.share)}</td></tr>`).join("")}
+        <tr class="sum"><td>${t("total")}</td><td>${number(lang, tot.invoiced, 1)}</td><td>${tot.production ? number(lang, tot.production, 1) : "—"}</td><td>${number(lang, tot.measured, 1)}</td><td>${number(lang, tot.unexplained, 1)}</td><td>${pct(tot.share)}</td></tr>
+      </tbody></table>
+      <table class="zones"><thead><tr><th>${t("meter")}</th><th>kWh</th><th>${t("share")}</th><th>${t("estimatedCost")}</th></tr></thead><tbody>
+        ${r.meters.map((m, i) => `<tr><td><i class="dot" style="background:${METER_COLORS[i % METER_COLORS.length]}"></i> ${esc(m.name)}</td><td>${number(lang, m.kwh, 1)}</td><td>${pct(m.share)}</td><td>${money(lang, m.cost, c.currency)}</td></tr>`).join("")}
+      </tbody></table></div>
+      ${r.coverage < 0.98 ? `<p class="warn small">${icon("alert")}${t("coverage", number(lang, r.coverage * 100, 0) + " %")}</p>` : ""}`}
+      ${s.note ? `<p class="muted small">${esc(s.note)}</p>` : ""}
+      <div class="row between"><button data-report="${esc(s.id)}" ${r && !r.error ? "" : "disabled"}>${icon("download")}${t("generateReport")}</button></div>
+      ${saved.length ? `<details class="reports" open><summary>${t("savedReports")} (${saved.length})</summary><ul class="report-list">${reportRows(saved)}</ul></details>` : ""}
+    </article>`;
+  }).join("") : `<p class="card muted">${t("noSettlements")}</p>`}
+  ${orphans.length ? `<section class="card"><h3>${icon("invoices")}${t("savedReports")}</h3><ul class="report-list">${reportRows(orphans)}</ul></section>` : ""}
+  <p class="hint">${t("noReports")}</p>`;
+  $("[data-add]", main).onclick = () => settlementDialog();
+  $$("[data-edit]", main).forEach((b) => (b.onclick = () => settlementDialog(c.settlements.find((s) => s.id === b.dataset.edit))));
+  $$("[data-del]", main).forEach((b) => (b.onclick = () => {
+    const item = c.settlements.find((s) => s.id === b.dataset.del);
+    if (!confirmDelete(item.number || day(lang, item.from))) return;
+    const next = clone(c);
+    next.settlements = next.settlements.filter((s) => s.id !== item.id);
+    saveConfig(next).catch((e) => toast(e.message, true));
+  }));
+  $$("[data-report]", main).forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const entry = await api("api/reports", { method: "POST", body: JSON.stringify({ settlement: b.dataset.report, language: lang }) });
+      state.reports = [entry, ...(state.reports ?? [])];
+      toast(t("reportSaved"));
+      render();
+      const link = document.createElement("a");
+      link.href = `api/reports/${entry.id}.pdf?download`;
+      link.download = "";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      b.disabled = false;
+      toast(error.message, true);
+    }
+  }));
+  $$("[data-del-report]", main).forEach((b) => (b.onclick = async () => {
+    if (!confirmDelete(t("settlementReport"))) return;
+    try {
+      state.reports = await api("api/reports/" + b.dataset.delReport, { method: "DELETE" });
+      render();
+    } catch (error) {
+      toast(error.message, true);
+    }
+  }));
+  if (!state.settlements && c.settlements.length)
+    api("api/settlements").then((result) => { state.settlements = result; if (state.tab === "settlements") render(); }).catch((e) => toast(e.message, true));
+  if (!state.reports)
+    api("api/reports").then((result) => { state.reports = result; if (state.tab === "settlements") render(); }).catch((e) => toast(e.message, true));
+}
+
+function settlementDialog(settlement) {
+  const c = data.config;
+  const first = c.meters[0];
+  const lastMonth = billingStart(data.today, first.billingDay, -1);
+  const [y, m, d] = splitKey(lastMonth);
+  const s = settlement ? clone(settlement) : { number: "", issued: "", from: lastMonth, to: dateKey(y, m + 1, d - 1), kind: "operator", zones: [], meters: [first.id], amount: null, note: "" };
+  const zoneNames = (meters, from) => {
+    const names = new Map();
+    for (const id of meters) for (const z of zonesFor(id, from)) if (!names.has(z.name)) names.set(z.name, z.color);
+    return names;
+  };
+  const zoneRows = (meters, from, values) => {
+    const names = zoneNames(meters, from);
+    for (const z of values) if (!names.has(z.name)) names.set(z.name, "#9aa7b1");
+    if (!names.size) names.set("kWh", "#9aa7b1");
+    return [...names].map(([name, color]) => {
+      const v = values.find((z) => z.name === name);
+      return `<div class="row zone-kwh" data-zone="${esc(name)}"><span class="grow"><i class="dot" style="background:${esc(color)}"></i>${esc(zoneName(lang, name))}</span>
+        <label class="inline">${t("invoiced")}<input name="kwh" type="number" min="0" step="0.001" value="${v?.kwh ?? ""}" class="num"> kWh</label>
+        <label class="inline">${t("production")}<input name="production" type="number" min="0" step="0.001" value="${v?.production || ""}" class="num"> kWh</label></div>`;
+    }).join("");
+  };
+  const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
+  const form = dialog(settlement ? t("settlement") : t("addSettlement"), `
+    <label class="drop" data-pdf>${icon("upload")}<span>${t("dropPdf")}</span><input type="file" accept="application/pdf,.pdf" name="pdf"></label>
+    <p class="hint pdf-status" role="status"></p>
+    <p class="hint">${t("settlementHint")}</p>
+    <div class="row"><label class="grow">${t("invoiceNumber")}<input name="number" maxlength="60" value="${esc(s.number)}"></label>
+    <label class="grow">${t("issued")}<input type="date" name="issued" value="${s.issued}"></label>
+    <label class="grow">${t("invoiceKind")}<select name="kind">${["full", "seller", "operator"].map((k) => option(k, kindLabel(k), s.kind)).join("")}</select></label></div>
+    <div class="row"><label class="grow">${t("from")}<input type="date" name="from" required value="${s.from}"></label><label class="grow">${t("to")}<input type="date" name="to" required value="${s.to}"></label></div>
+    <fieldset><legend>${t("subMeters")}</legend>${c.meters.map((x) => `<label class="check"><input type="checkbox" name="meter" value="${esc(x.id)}" ${s.meters.includes(x.id) ? "checked" : ""}>${esc(x.name)}</label>`).join("")}
+      ${c.sums.length ? `<p class="row">${c.sums.map((x) => `<button type="button" class="ghost" data-sum="${esc(x.id)}">${icon("sum")}${esc(x.name)}</button>`).join("")}</p>` : ""}</fieldset>
+    <fieldset><legend>kWh</legend><div class="rows zone-rows">${zoneRows(s.meters, s.from, s.zones)}</div><p class="hint measured"></p></fieldset>
+    <div class="row"><label class="grow">${t("grossAmount")}<span class="inline"><input name="amount" type="number" min="0" step="0.01" value="${s.amount ?? ""}" class="num"> ${esc(cur())}</span></label>
+    <label class="grow">${t("note")}<input name="note" maxlength="300" value="${esc(s.note)}"></label></div>`,
+    async (f) => {
+      const meters = selected();
+      if (!meters.length) throw new Error(t("pickMeter"));
+      const item = {
+        id: settlement?.id ?? slug("settlement_" + f.from.value, allIds()),
+        number: f.number.value.trim(), issued: f.issued.value, from: f.from.value, to: f.to.value, kind: f.kind.value,
+        zones: readZones().filter((z) => z.kwh !== "").map((z) => ({ ...z, kwh: Number(z.kwh) })),
+        meters, amount: f.amount.value === "" ? null : Number(f.amount.value), note: f.note.value.trim(),
+      };
+      const next = clone(c);
+      next.settlements = settlement ? next.settlements.map((x) => (x.id === settlement.id ? item : x)) : [item, ...next.settlements];
+      await saveConfig(next);
+    }, { wide: true });
+  const selected = () => $$("[name=meter]:checked", form).map((x) => x.value);
+  const readZones = () => $$(".zone-kwh", form).map((row) => ({
+    name: row.dataset.zone, kwh: $("[name=kwh]", row).value, production: Number($("[name=production]", row).value || 0),
+  }));
+  const redraw = (values = readZones()) => {
+    $(".zone-rows", form).innerHTML = zoneRows(selected(), form.from.value, values);
+    measured();
+  };
+  let request = 0;
+  async function measured() {
+    const id = ++request, hint = $(".measured", form), meters = selected();
+    if (!meters.length || !form.from.value || !form.to.value || form.to.value < form.from.value) return (hint.textContent = "");
+    try {
+      const results = await Promise.all(meters.map((target) => api("api/analysis", { method: "POST", body: JSON.stringify({ target, view: "custom", from: form.from.value, to: form.to.value }) })));
+      if (id !== request) return;
+      const zones = new Map();
+      for (const a of results) for (const z of a.zones) zones.set(z.name, (zones.get(z.name) ?? 0) + z.kwh);
+      for (const row of $$(".zone-kwh", form)) $("[name=kwh]", row).placeholder = zones.has(row.dataset.zone) ? number(lang, zones.get(row.dataset.zone), 1) : "";
+      hint.textContent = `${t("measured")}: ${[...zones].filter(([, v]) => v).map(([n, v]) => zoneName(lang, n) + " " + number(lang, v, 1) + " kWh").join(" · ") || "0 kWh"}`;
+    } catch (error) {
+      if (id === request) hint.textContent = error.message;
+    }
+  }
+  $$("[name=meter]", form).forEach((x) => (x.onchange = () => redraw()));
+  $$("[data-sum]", form).forEach((b) => (b.onclick = () => {
+    const sum = c.sums.find((x) => x.id === b.dataset.sum);
+    for (const box of $$("[name=meter]", form)) box.checked = sum.meters.includes(box.value);
+    redraw();
+  }));
+  form.from.onchange = form.to.onchange = () => redraw();
+
+  const status = $(".pdf-status", form), drop = $("[data-pdf]", form);
+  async function loadPdf(file) {
+    if (!file) return;
+    status.classList.remove("error");
+    status.textContent = t("readingPdf");
+    try {
+      const response = await fetch("api/invoice-pdf", { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || response.statusText);
+      if (result.from && result.to) { form.from.value = result.from; form.to.value = result.to; }
+      if (result.number) form.number.value = result.number;
+      form.kind.value = result.kind ?? "full";
+      if (result.amount != null) form.amount.value = result.amount;
+      const tariff = tariffOfTarget(selected()[0] ?? first.id, form.from.value);
+      const values = readZones().map((z) => ({ ...z, kwh: "" }));
+      for (const z of result.zones) {
+        const name = zoneFor(tariff, z.hint, z.label) || z.label;
+        const row = values.find((v) => v.name === name);
+        if (row) row.kwh = (Number(row.kwh) || 0) + z.kwh;
+        else values.push({ name, kwh: z.kwh, production: 0 });
+      }
+      redraw(values);
+      status.textContent = t("pdfRead", result.zones.length);
     } catch (error) {
       status.classList.add("error");
       status.textContent = error.message;

@@ -80,3 +80,15 @@ test("accepts exported backups and the demo configuration", () => {
     assert.ok(demo.tariffs.every((t) => t.zones.every((z) => z.name)));
   }
 });
+
+test("settlements are validated", () => {
+  const settlement = { id: "s", from: "2026-01-01", to: "2026-02-28", kind: "operator", zones: [{ name: "Dzienna", kwh: "100,5", production: "" }], meters: ["house", "gone"], amount: "" };
+  const config = validate({ ...base(), settlements: [settlement] });
+  assert.deepEqual(config.settlements[0].zones, [{ name: "Dzienna", kwh: 100.5, production: 0 }]);
+  assert.deepEqual(config.settlements[0].meters, ["house"]);
+  assert.equal(config.settlements[0].amount, null);
+  assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, meters: ["gone"] }] }), /meter/);
+  assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, zones: [] }] }), /zone/);
+  assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, to: "2025-12-31" }] }), /ends before/);
+  assert.deepEqual(validate(base()).settlements, []);
+});

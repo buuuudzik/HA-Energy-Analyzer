@@ -122,6 +122,20 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
         if (path === "api/status") return json(response, 200, await runtime.panel());
         if (path === "api/invoices") return json(response, 200, await runtime.invoices());
         if (path === "api/widgets") return json(response, 200, await widgets());
+        if (path === "api/settlements") return json(response, 200, await runtime.settlements());
+        if (path === "api/reports") return json(response, 200, await runtime.reports());
+        const report = /^api\/reports\/([a-f0-9]{16})\.pdf$/.exec(path);
+        if (report) {
+          const { entry, pdf } = await runtime.reportPdf(report[1]);
+          const name = ("energy-analyzer-" + (entry.report.number || entry.report.from) + "-" + entry.created.slice(0, 10)).replace(/[^\w.-]+/g, "_");
+          response.writeHead(200, {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": `${new URL(request.url, "http://localhost").searchParams.has("download") ? "attachment" : "inline"}; filename="${name}.pdf"`,
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          return response.end(pdf);
+        }
         if (path === "api/backup")
           return json(response, 200, runtime.backup(), {
             "Content-Disposition": `attachment; filename="energy-analyzer-${new Date().toISOString().slice(0, 10)}.json"`,
@@ -142,6 +156,12 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
       if (request.method === "POST" && path === "api/invoice-pdf") {
         if (request.headers["content-type"]?.split(";")[0] !== "application/pdf") throw new Error("Expected a PDF file.");
         return json(response, 200, parseInvoicePdf(await raw(request, 20_000_000)));
+      }
+      if (request.method === "POST" && path === "api/reports") return json(response, 200, await runtime.saveReport(await body(request, 10_000)));
+      const removed = /^api\/reports\/([a-f0-9]{16})$/.exec(path);
+      if (request.method === "DELETE" && removed) {
+        await runtime.deleteReport(removed[1]);
+        return json(response, 200, await runtime.reports());
       }
       if (request.method === "POST" && path === "api/analysis") return json(response, 200, await runtime.analysis(await body(request)));
       if (request.method === "PUT" && path === "api/config") {

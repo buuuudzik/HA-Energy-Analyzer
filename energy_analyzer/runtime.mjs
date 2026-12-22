@@ -1,9 +1,12 @@
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
 import { defaults, fromBackup, validate } from "./config.mjs";
-import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, VIEWS } from "./tariff.mjs";
+import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, settle, VIEWS } from "./tariff.mjs";
+import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
   ["demo.house_energy", "Demo · House"],
@@ -46,7 +49,8 @@ export function demoSeries(entity, start, end, timeZone) {
 
 const stamp = (value) => (typeof value === "number" ? (value < 1e11 ? value * 1000 : value) : Date.parse(value));
 
-export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixedZone, write = writeFile, move = rename, read = readFile }) {
+export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixedZone, write = writeFile, move = rename, read = readFile, remove = unlink, makeDir = mkdir }) {
+  const reportDir = join(dirname(file), "reports"), reportIndex = join(reportDir, "index.json");
   let config = defaults();
   let connected = false, problem = "", disconnect, haVersion = "";
   let timeZone = fixedZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -138,6 +142,42 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     };
   }
 
+  async function settlementResult(settlement) {
+    const meters = settlement.meters.map((id) => config.meters.find((m) => m.id === id)).filter(Boolean);
+    if (!meters.length) throw new Error("Unknown meter.");
+    if (!connected && meters.some((m) => !m.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
+    const range = resolveRange({ view: "custom", from: settlement.from, to: settlement.to }, now(), timeZone);
+    const readings = await Promise.all(meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
+    const run = (list) => analyze({ readings: list, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now() });
+    return settle(settlement, run(readings), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })));
+  }
+
+  async function settlements() {
+    const rows = [];
+    for (const settlement of config.settlements) {
+      try {
+        rows.push(await settlementResult(settlement));
+      } catch (error) {
+        rows.push({ id: settlement.id, error: error.message });
+      }
+    }
+    return rows;
+  }
+
+  async function reportList() {
+    try {
+      const list = JSON.parse(await read(reportIndex, "utf8"));
+      return Array.isArray(list) ? list : [];
+    } catch (error) {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    }
+  }
+  const reportFile = (id) => {
+    if (!/^[a-f0-9]{16}$/.test(id ?? "")) throw new Error("Unknown report.");
+    return join(reportDir, id + ".pdf");
+  };
+
   async function invoices() {
     const rows = [];
     for (const invoice of config.invoices) {
@@ -157,6 +197,9 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     if (now() - entityCache.at > 30000) {
       try {
         const states = await ha.call("get_states");
+        // The recorder knows which entities really have long-term statistics; state_class alone is only a fallback.
+        const recorded = await ha.call("recorder/list_statistic_ids", {})
+          .then((rows) => new Set(rows.map((r) => r.statistic_id)), () => null);
         entityCache = {
           at: now(),
           list: states
@@ -166,7 +209,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
               id: s.entity_id,
               name: s.attributes.friendly_name ?? s.entity_id,
               unit: s.attributes.unit_of_measurement ?? "",
-              statistics: ["total", "total_increasing"].includes(s.attributes.state_class),
+              statistics: recorded?.has(s.entity_id) || ["total", "total_increasing"].includes(s.attributes.state_class),
             }))
             .sort((a, b) => a.name.localeCompare(b.name)),
         };
@@ -248,6 +291,40 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       return result;
     },
     invoices,
+    settlements,
+    reports: reportList,
+    // Reports are snapshots: the PDF and its figures are stored and never recomputed.
+    async saveReport({ settlement: id, language = "en" } = {}) {
+      const settlement = config.settlements.find((s) => s.id === id);
+      if (!settlement) throw new Error("Unknown settlement.");
+      const report = await settlementResult(settlement);
+      const created = new Date(now()).toISOString();
+      const entry = { id: randomBytes(8).toString("hex"), settlement: id, created, language: String(language).slice(0, 5), currency: config.currency, report };
+      const pdf = settlementPdf(report, { language: entry.language, currency: config.currency, created, version: VERSION });
+      return enqueue(async () => {
+        await makeDir(reportDir, { recursive: true });
+        await write(reportFile(entry.id), pdf, { mode: 0o600 });
+        const list = [entry, ...(await reportList())];
+        for (const old of list.splice(300)) await remove(reportFile(old.id)).catch(() => {});
+        await write(reportIndex + ".tmp", JSON.stringify(list), { mode: 0o600 });
+        await move(reportIndex + ".tmp", reportIndex);
+        return entry;
+      });
+    },
+    async reportPdf(id) {
+      const entry = (await reportList()).find((r) => r.id === id);
+      if (!entry) throw new Error("Unknown report.");
+      return { entry, pdf: await read(reportFile(id)) };
+    },
+    deleteReport(id) {
+      return enqueue(async () => {
+        const list = await reportList();
+        if (!list.some((r) => r.id === id)) throw new Error("Unknown report.");
+        await remove(reportFile(id)).catch((error) => { if (error.code !== "ENOENT") throw error; });
+        await write(reportIndex + ".tmp", JSON.stringify(list.filter((r) => r.id !== id)), { mode: 0o600 });
+        await move(reportIndex + ".tmp", reportIndex);
+      });
+    },
     configure(input) {
       const next = validate(input);
       return enqueue(async () => {
@@ -271,6 +348,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         meters: [...config.meters.filter((m) => !ids.has(m.id)), ...demo.meters],
         sums: [...config.sums.filter((s) => !ids.has(s.id)), ...demo.sums],
         invoices: config.invoices.filter((v) => !ids.has(v.target)),
+        settlements: config.settlements.filter((v) => v.id !== "demo-settlement"),
       });
       await enqueue(async () => { config = next; });
       // A sample combined invoice for the previous billing period with slightly different readings.
@@ -294,6 +372,20 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         amount: null,
         note: "Demo",
       }, ...next.invoices];
+      // A sample operator bill explained by two sub-meters; the rest stays unexplained.
+      const both = await analysis({ target: "house_total", view: "billing", offset: -1 });
+      next.settlements = [{
+        id: "demo-settlement",
+        number: "OSD/DEMO/" + both.from.slice(0, 7),
+        issued: "",
+        from: both.from,
+        to: both.to,
+        kind: "operator",
+        zones: both.zones.filter((z) => z.kwh).map((z, i) => ({ name: z.name, kwh: Math.round(z.kwh * 1.12), production: i ? 0 : Math.round(z.kwh * 0.2) })),
+        meters: ["house", "heat_pump"],
+        amount: null,
+        note: "Demo",
+      }, ...next.settlements];
       return this.configure(next);
     },
     async widgetView() {

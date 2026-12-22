@@ -14,6 +14,7 @@ export const defaults = () => ({
   meters: [],
   sums: [],
   invoices: [],
+  settlements: [],
 });
 
 const fail = (message) => { throw new Error(message); };
@@ -169,6 +170,31 @@ export function validate(input) {
       note: v.note ? text(v.note, label + " note", 300) : "",
     };
   }), "id", "Invoice identifiers").sort((a, b) => b.from.localeCompare(a.from));
+  config.settlements = unique(list(input.settlements, "Settlements", 1000).map((s, i) => {
+    const label = "Settlement " + (i + 1);
+    const from = date(s.from, label + " start", false), to = date(s.to, label + " end", false);
+    if (to < from) fail(label + " ends before it starts.");
+    const zones = unique(list(s.zones, label + " zones", 8).map((z) => ({
+      name: text(z.name, label + " zone", 40),
+      kwh: number(z.kwh ?? 0, label + " kWh", 0, 1e7),
+      production: number(z.production || 0, label + " production", 0, 1e7),
+    })), "name", label + " zones");
+    if (!zones.length) fail(label + " needs at least one zone.");
+    const meters = [...new Set(list(s.meters, label + " meters", 50))].filter((m) => meterIds.has(m));
+    if (!meters.length) fail(label + " needs at least one meter.");
+    return {
+      id: id(s.id, label),
+      number: s.number ? text(s.number, label + " number", 60) : "",
+      issued: date(s.issued, label + " issue date"),
+      from,
+      to,
+      kind: ["full", "seller", "operator"].includes(s.kind) ? s.kind : "full",
+      zones,
+      meters,
+      amount: s.amount == null || s.amount === "" ? null : number(s.amount, label + " amount", 0, 1e8),
+      note: s.note ? text(s.note, label + " note", 300) : "",
+    };
+  }), "id", "Settlement identifiers").sort((a, b) => b.from.localeCompare(a.from));
   return config;
 }
 
