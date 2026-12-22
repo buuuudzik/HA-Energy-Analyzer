@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHomeAssistant } from "./home-assistant.mjs";
 import { createRuntime } from "./runtime.mjs";
+import { parseInvoicePdf } from "./invoice-pdf.mjs";
 
 const root = new URL("./", import.meta.url);
 const moduleName = "energy-analyzer.js";
@@ -15,6 +16,17 @@ const json = (response, status, data, headers = {}) => {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
   response.end(JSON.stringify(data));
 };
+
+async function raw(request, limit) {
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length > limit) throw new Error("Request is too large.");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
 
 async function body(request, limit = 5_000_000) {
   if (request.headers["content-type"]?.split(";")[0] !== "application/json") throw new Error("Expected application/json.");
@@ -125,6 +137,11 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
           });
           return response.end(content);
         }
+      }
+      // The PDF is parsed in memory and never stored.
+      if (request.method === "POST" && path === "api/invoice-pdf") {
+        if (request.headers["content-type"]?.split(";")[0] !== "application/pdf") throw new Error("Expected a PDF file.");
+        return json(response, 200, parseInvoicePdf(await raw(request, 20_000_000)));
       }
       if (request.method === "POST" && path === "api/analysis") return json(response, 200, await runtime.analysis(await body(request)));
       if (request.method === "PUT" && path === "api/config") {

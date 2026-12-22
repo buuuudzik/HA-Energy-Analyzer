@@ -174,3 +174,16 @@ dialog [role=alert] { padding: 0 1rem; }
   .stat strong { font-size: 1.4rem; }
   table.zones th, table.zones td { padding: .35rem .25rem; font-size: .85rem; }
 }
+.charge-row { display: flex; flex-direction: column; gap: .4rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.charge-row .prices { padding-left: .2rem; }
+.line-row { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.line-row .line-name { flex: 1 1 16rem; }
+.line-row input.num { width: 6.5rem; }
+.line-row input.short { width: 4rem; }
+.line-row input.unit { width: 4rem; }
+.line-row .gross { margin-left: auto; font-weight: 600; white-space: nowrap; }
+.pdf-status:empty { display: none; }
+.invoice-lines { margin-top: .6rem; }
+.invoice-lines summary { cursor: pointer; padding: .3rem 0; }
+.invoice-lines button { margin-top: .5rem; }
+.scroll { overflow-x: auto; }

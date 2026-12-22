@@ -37,6 +37,11 @@ test("rejects invalid input", () => {
     (c) => (c.invoices[0].target = "missing"),
     (c) => (c.invoices[0].to = "2026-01-01"),
     (c) => (c.invoices[0].zones = { Day: -1 }),
+    (c) => (c.tariffs[0].vat = 120),
+    (c) => (c.tariffs[0].charges = [{ name: "", price: 1 }]),
+    (c) => (c.tariffs[0].charges = [{ name: "X", price: -1 }]),
+    (c) => (c.invoices[0].lines = [{ name: "", quantity: 1, price: 1 }]),
+    (c) => (c.invoices[0].lines = [{ name: "X", quantity: 1, price: 1, vat: 101 }]),
   ];
   for (const change of cases) {
     const config = base();
@@ -45,6 +50,24 @@ test("rejects invalid input", () => {
   }
   assert.throws(() => validate(null));
   assert.throws(() => validate([]));
+});
+
+test("normalises tariff charges and invoice lines", () => {
+  const config = base();
+  config.tariffs[0].vat = "23";
+  config.tariffs[0].charges = [{ name: "Network", price: "0.1", zones: { day: "0.3", night: "", gone: 1 } }];
+  config.tariffs[0].fees = [{ name: "Capacity", amount: 24.05, per: "month", by: "seller" }, { name: "Meter", amount: 1, per: "month", by: "other" }];
+  config.invoices[0].kind = "bogus";
+  config.invoices[0].lines = [{ name: "Energy", by: "seller", type: "energy", zone: "Dzienna", quantity: "100", price: "0,6".replace(",", "."), vat: 23 }, { name: "Fee", type: "fee", quantity: 1, price: 10 }];
+  const result = validate(config);
+  assert.equal(result.tariffs[0].vat, 23);
+  assert.deepEqual(result.tariffs[0].charges, [{ name: "Network", by: "operator", price: 0.1, zones: { day: 0.3 } }]);
+  assert.deepEqual(result.tariffs[0].fees.map((f) => f.by), ["seller", "operator"]);
+  assert.equal(result.invoices[0].kind, "full");
+  assert.deepEqual(result.invoices[0].lines, [
+    { name: "Energy", by: "seller", type: "energy", zone: "Dzienna", quantity: 100, unit: "kWh", price: 0.6, vat: 23 },
+    { name: "Fee", by: "operator", type: "fee", zone: "", quantity: 1, unit: "mc", price: 10, vat: 0 },
+  ]);
 });
 
 test("accepts exported backups and the demo configuration", () => {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  analyze, billingStart, compareInvoice, easter, holidayList, isHoliday, localTime, keyOf, parts, resolveRange, tariffFor, weekStart, zoneAt, HOUR,
+  analyze, billingStart, compareInvoice, invoiceAmount, lineValues, easter, holidayList, isHoliday, localTime, keyOf, parts, resolveRange, tariffFor, weekStart, zoneAt, HOUR,
 } from "./tariff.mjs";
 import { tariffTemplate } from "./web/templates.js";
 
@@ -135,4 +135,38 @@ test("Invoices are compared with measured values per zone", () => {
   assert.equal(result.kwhDifference, 2);
   assert.equal(result.amountDifference, -5);
   assert.equal(result.coverage, 0.5);
+});
+
+test("Charges per zone, VAT and the seller/operator split", () => {
+  const tariff = {
+    id: "g12", vat: 23, zones: [{ id: "day", name: "Day", color: "#000000", price: 0.6 }, { id: "night", name: "Night", color: "#000000", price: 0.4 }],
+    rules: [{ zone: "night", days: [1, 2, 3, 4, 5, 6, 7], from: 0, to: 12 }], defaultZone: "day",
+    charges: [{ name: "Network", by: "operator", price: 0, zones: { day: 0.3, night: 0.05 } }, { name: "OZE", by: "operator", price: 0.01, zones: {} }],
+    fees: [{ name: "Capacity", by: "operator", amount: 31, per: "month" }, { name: "Trade", by: "seller", amount: 31, per: "month" }],
+  };
+  const range = resolveRange({ view: "month" }, at(2026, 1, 20), TZ);
+  const hours = [];
+  for (let t = range.start; t < range.end; t += HOUR) hours.push({ t, kwh: 1 });
+  const { totals } = analyze({ readings: [{ meter: { tariffs: [] }, hours }], tariffs: [tariff], holidays: {}, range, timeZone: TZ, now: range.end });
+  // January: 372 night hours and 372 day hours.
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.011, `${a} ≠ ${b}`);
+  near(totals.energyCost, (372 * 0.6 + 372 * 0.4) * 1.23);
+  near(totals.charges, (372 * 0.3 + 372 * 0.05 + 744 * 0.01) * 1.23);
+  near(totals.fees, 62 * 1.23);
+  near(totals.vat, (totals.total / 1.23) * 0.23);
+  near(totals.seller, (372 * 0.6 + 372 * 0.4 + 31) * 1.23);
+  near(totals.seller + totals.operator, totals.total);
+  assert.deepEqual(totals.chargeItems.map((c) => [c.name, c.kwh]), [["Network", 744], ["OZE", 744]]);
+  assert.deepEqual(totals.feeItems.map((f) => f.by), ["operator", "seller"]);
+});
+
+test("Invoice lines are rounded per line and compared by invoice kind", () => {
+  assert.deepEqual(lineValues({ quantity: 392, price: 0.627, vat: 23 }), { net: 245.78, vat: 56.53, gross: 302.31 });
+  const invoice = { id: "x", zones: {}, amount: null, lines: [{ quantity: 1, price: 10, vat: 23 }, { quantity: 2, price: 5, vat: 0 }] };
+  assert.equal(invoiceAmount(invoice), 22.3);
+  assert.equal(invoiceAmount({ ...invoice, amount: 20 }), 20);
+  const analysis = { start: 0, end: 1, measuredUntil: 1, zones: [], totals: { kwh: 0, total: 30, seller: 12, operator: 18 } };
+  assert.equal(compareInvoice({ ...invoice, kind: "seller" }, analysis).amountDifference, 12 - 22.3);
+  assert.equal(compareInvoice({ ...invoice, kind: "operator" }, analysis).estimated, 18);
+  assert.equal(compareInvoice(invoice, analysis).amountDifference, 7.7);
 });

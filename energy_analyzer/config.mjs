@@ -58,6 +58,9 @@ const subset = (value, allowed, field) => {
   return items;
 };
 
+const supplier = (value) => (value === "seller" ? "seller" : "operator");
+export const LINE_TYPES = ["energy", "charge", "fee"];
+
 function tariff(t, index) {
   const label = "Tariff " + (index + 1);
   const zones = unique(list(t.zones, label + " zones", 8).map((z, i) => ({
@@ -90,8 +93,17 @@ function tariff(t, index) {
     zones,
     rules,
     defaultZone: ids.includes(t.defaultZone) ? t.defaultZone : ids[0],
+    vat: number(t.vat ?? 0, label + " VAT", 0, 100),
+    charges: list(t.charges, label + " charges", 30).map((c) => ({
+      name: text(c.name, label + " charge name"),
+      by: supplier(c.by),
+      price: number(c.price ?? 0, label + " charge price", 0, 1000),
+      zones: Object.fromEntries(Object.entries(c.zones ?? {}).filter(([k, v]) => ids.includes(k) && v !== "" && v != null)
+        .map(([k, v]) => [k, number(v, label + " charge price", 0, 1000)])),
+    })),
     fees: list(t.fees, label + " fees", 20).map((f) => ({
       name: text(f.name, label + " fee name"),
+      by: supplier(f.by),
       amount: number(f.amount ?? 0, label + " fee amount", 0, 1e6),
       per: ["month", "day", "year"].includes(f.per) ? f.per : fail(label + " fee period is invalid."),
     })),
@@ -141,7 +153,18 @@ export function validate(input) {
       number: v.number ? text(v.number, label + " number", 60) : "",
       from,
       to,
+      kind: ["full", "seller", "operator"].includes(v.kind) ? v.kind : "full",
       zones: Object.fromEntries(zones.map(([k, x]) => [text(k, label + " zone", 40), number(x, label + " kWh", 0, 1e7)])),
+      lines: list(v.lines, label + " lines", 60).map((l) => ({
+        name: text(l.name, label + " line name", 80),
+        by: supplier(l.by),
+        type: LINE_TYPES.includes(l.type) ? l.type : "charge",
+        zone: l.zone ? text(l.zone, label + " line zone", 40) : "",
+        quantity: number(l.quantity ?? 0, label + " line quantity", -1e7, 1e7),
+        unit: l.unit ? text(l.unit, label + " line unit", 12) : (l.type === "fee" ? "mc" : "kWh"),
+        price: number(l.price ?? 0, label + " line price", -1e6, 1e6),
+        vat: number(l.vat ?? 0, label + " line VAT", 0, 100),
+      })),
       amount: v.amount == null || v.amount === "" ? null : number(v.amount, label + " amount", 0, 1e8),
       note: v.note ? text(v.note, label + " note", 300) : "",
     };

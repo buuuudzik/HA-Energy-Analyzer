@@ -223,20 +223,34 @@ export function hourlyFee(fee, p, key, timeZone) {
   return perDay / hoursInDay(key, timeZone);
 }
 
+export const vatFactor = (tariff) => 1 + (tariff?.vat ?? 0) / 100;
+export const chargePrice = (charge, zoneId) => charge.zones?.[zoneId] ?? charge.price ?? 0;
+
+// Invoice line amounts, rounded per line like printed invoices.
+export function lineValues({ quantity = 0, price = 0, vat = 0 }) {
+  const net = round(quantity * price, 2);
+  const tax = round((net * vat) / 100, 2);
+  return { net, vat: tax, gross: round(net + tax, 2) };
+}
+
+// Fixed fees per hour, gross. visit(fee, gross, t, net).
 function feesBetween(meter, tariffs, start, end, timeZone, visit) {
   let total = 0;
   for (let t = start; t < end; t += HOUR) {
     const p = parts(t, timeZone), key = dateKey(p.year, p.month, p.day);
-    for (const fee of tariffFor(tariffs, meter.tariffs, key)?.fees ?? []) {
-      const amount = hourlyFee(fee, p, key, timeZone);
-      total += amount;
-      visit?.(fee, amount, t);
+    const tariff = tariffFor(tariffs, meter.tariffs, key);
+    for (const fee of tariff?.fees ?? []) {
+      const net = hourlyFee(fee, p, key, timeZone);
+      const gross = net * vatFactor(tariff);
+      total += gross;
+      visit?.(fee, gross, t, net);
     }
   }
   return total;
 }
 
-// readings: [{meter, hours: [{t, kwh}]}]. Fixed fees accrue per hour until `now`.
+// readings: [{meter, hours: [{t, kwh}]}]. Prices are net; costs include the tariff VAT.
+// Fixed fees accrue per hour until `now`.
 export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
   const buckets = bucketList(range, timeZone);
   const index = new Map(buckets.map((b) => [b.key, b]));
@@ -251,8 +265,8 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
     if (readings.some(({ meter }) => !meter.tariffs?.length || meter.tariffs.includes(tariff.id)) &&
         (!tariff.validFrom || tariff.validFrom <= range.to) && (!tariff.validTo || tariff.validTo >= range.from))
       for (const z of tariff.zones) zone(z);
-  const fees = new Map();
-  let energyCost = 0, kwh = 0, latest = 0;
+  const fees = new Map(), charges = new Map(), by = { seller: 0, operator: 0 };
+  let energyCost = 0, chargeCost = 0, net = 0, kwh = 0, latest = 0;
   const until = Math.min(range.end, now);
   for (const { meter, hours } of readings) {
     for (const { t, kwh: value } of hours) {
@@ -260,11 +274,25 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
       const p = parts(t, timeZone), key = dateKey(p.year, p.month, p.day);
       const tariff = tariffFor(tariffs, meter.tariffs, key);
       const z = tariff ? zoneAt(tariff, p, isHoliday(key, holidays)) : undefined;
-      const entry = zone(z);
-      const cost = value * (z?.price ?? 0);
+      const factor = vatFactor(tariff), entry = zone(z);
+      const energy = value * (z?.price ?? 0);
+      let cost = energy * factor;
+      net += energy;
+      by.seller += energy * factor;
+      for (const charge of tariff?.charges ?? []) {
+        const amount = value * chargePrice(charge, z?.id);
+        const item = charges.get(charge.name) ?? { name: charge.name, by: charge.by, kwh: 0, amount: 0 };
+        item.kwh += value;
+        item.amount += amount * factor;
+        charges.set(charge.name, item);
+        by[charge.by] += amount * factor;
+        chargeCost += amount * factor;
+        net += amount;
+        cost += amount * factor;
+      }
       entry.kwh += value;
-      entry.cost += cost;
-      energyCost += cost;
+      entry.cost += energy * factor;
+      energyCost += energy * factor;
       kwh += value;
       latest = Math.max(latest, t + HOUR);
       const bucket = index.get(bucketKey(t, range.bucket, timeZone));
@@ -274,13 +302,18 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
         bucket.cost += cost;
       }
     }
-    feesBetween(meter, tariffs, range.start, until, timeZone, (fee, amount, t) => {
-      fees.set(fee.name, (fees.get(fee.name) ?? 0) + amount);
+    feesBetween(meter, tariffs, range.start, until, timeZone, (fee, amount, t, feeNet) => {
+      const item = fees.get(fee.name) ?? { name: fee.name, by: fee.by ?? "operator", amount: 0 };
+      item.amount += amount;
+      fees.set(fee.name, item);
+      by[item.by] += amount;
+      net += feeNet;
       const bucket = index.get(bucketKey(t, range.bucket, timeZone));
       if (bucket) bucket.cost += amount;
     });
   }
-  const feeTotal = [...fees.values()].reduce((a, b) => a + b, 0);
+  const feeTotal = [...fees.values()].reduce((a, b) => a + b.amount, 0);
+  const total = energyCost + chargeCost + feeTotal;
   const result = {
     ...range,
     timeZone,
@@ -294,9 +327,14 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
     totals: {
       kwh: round(kwh),
       energyCost: round(energyCost, 2),
+      charges: round(chargeCost, 2),
       fees: round(feeTotal, 2),
-      total: round(energyCost + feeTotal, 2),
-      feeItems: [...fees].map(([name, amount]) => ({ name, amount: round(amount, 2) })),
+      vat: round(total - net, 2),
+      total: round(total, 2),
+      seller: round(by.seller, 2),
+      operator: round(by.operator, 2),
+      chargeItems: [...charges.values()].map((c) => ({ ...c, kwh: round(c.kwh), amount: round(c.amount, 2) })),
+      feeItems: [...fees.values()].map((f) => ({ ...f, amount: round(f.amount, 2) })),
     },
     measuredUntil: latest || null,
   };
@@ -305,11 +343,14 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now }) {
     const share = (now - range.start) / (range.end - range.start);
     const fullFees = readings.reduce((sum, { meter }) => sum + feesBetween(meter, tariffs, range.start, range.end, timeZone), 0);
     result.forecast = share > 0.02
-      ? { kwh: round(kwh / share, 1), total: round(energyCost / share + fullFees, 2) }
+      ? { kwh: round(kwh / share, 1), total: round((energyCost + chargeCost) / share + fullFees, 2) }
       : null;
   }
   return result;
 }
+
+export const invoiceAmount = (invoice) =>
+  invoice.amount ?? (invoice.lines?.length ? round(invoice.lines.reduce((sum, l) => sum + lineValues(l).gross, 0), 2) : null);
 
 export function compareInvoice(invoice, analysis) {
   const names = new Set([...Object.keys(invoice.zones ?? {}), ...analysis.zones.filter((z) => z.kwh).map((z) => z.name)]);
@@ -319,15 +360,19 @@ export function compareInvoice(invoice, analysis) {
     return { name, measured, invoiced: invoiced ?? null, difference: invoiced == null ? null : round(measured - invoiced) };
   });
   const invoicedKwh = Object.values(invoice.zones ?? {}).reduce((a, b) => a + b, 0);
+  const kind = invoice.kind ?? "full";
+  const estimated = kind === "seller" ? analysis.totals.seller : kind === "operator" ? analysis.totals.operator : analysis.totals.total;
+  const amount = invoiceAmount(invoice);
   return {
     id: invoice.id,
+    kind,
     zones,
     measuredKwh: analysis.totals.kwh,
     invoicedKwh: round(invoicedKwh),
     kwhDifference: round(analysis.totals.kwh - invoicedKwh),
-    estimated: analysis.totals.total,
-    amount: invoice.amount ?? null,
-    amountDifference: invoice.amount == null ? null : round(analysis.totals.total - invoice.amount, 2),
+    estimated,
+    amount,
+    amountDifference: amount == null ? null : round(estimated - amount, 2),
     coverage: analysis.measuredUntil == null ? 0
       : round(Math.min(1, Math.max(0, (analysis.measuredUntil - analysis.start) / (analysis.end - analysis.start))), 3),
   };

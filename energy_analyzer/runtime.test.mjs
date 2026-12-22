@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRuntime } from "./runtime.mjs";
+import { createRuntime, VERSION } from "./runtime.mjs";
 import { createApp } from "./server.mjs";
 import { localTime, HOUR } from "./tariff.mjs";
 
@@ -31,7 +31,7 @@ function fakeHa({ connected = true } = {}) {
         else for (let t = start; t < end; t += 300000) rows.push({ start: new Date(t).toISOString(), change: 0.05 });
         return { [id]: rows };
       }
-      if (type === "energy_analyzer/status") return { version: "0.1.0" };
+      if (type === "energy_analyzer/status") return { version: VERSION };
       throw new Error("unexpected " + type);
     },
   };

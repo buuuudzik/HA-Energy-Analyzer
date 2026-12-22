@@ -1,9 +1,9 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { defaults, fromBackup, validate } from "./config.mjs";
-import { analyze, compareInvoice, HOUR, holidayList, keyOf, parts, resolveRange, VIEWS } from "./tariff.mjs";
-import { demoConfig } from "./web/templates.js";
+import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, VIEWS } from "./tariff.mjs";
+import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
   ["demo.house_energy", "Demo · House"],
@@ -133,7 +133,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       missing: range.start < now() ? t.meters.filter((_, i) => !readings[i].hours.length).map((m) => m.name) : [],
       invoices: config.invoices
         .filter((v) => v.target === t.id && v.from <= result.to && v.to >= result.from)
-        .map(({ id, number, from, to, amount, zones }) => ({ id, number, from, to, amount, kwh: Object.values(zones).reduce((a, b) => a + b, 0) })),
+        .map((v) => ({ id: v.id, number: v.number, kind: v.kind, from: v.from, to: v.to, amount: invoiceAmount(v), kwh: Object.values(v.zones).reduce((a, b) => a + b, 0) })),
       entities: t.meters.map((m) => m.entity),
     };
   }
@@ -273,16 +273,25 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         invoices: config.invoices.filter((v) => !ids.has(v.target)),
       });
       await enqueue(async () => { config = next; });
-      // A sample invoice for the previous billing period with slightly different readings.
+      // A sample combined invoice for the previous billing period with slightly different readings.
       const last = await analysis({ target: "house", view: "billing", offset: -1 });
+      const tariff = tariffFor(next.tariffs, next.meters.find((m) => m.id === "house").tariffs, last.from);
+      const kwh = new Map(tariff.zones.map((z, i) => [z.id, Math.round((last.zones.find((x) => x.name === z.name)?.kwh ?? 0) * (i ? 0.99 : 1.015))]));
+      const perZone = (name, by, type, price) => tariff.zones.map((z) => ({ name, by, type, zone: z.name, quantity: kwh.get(z.id), unit: "kWh", price: price(z), vat: tariff.vat }));
       next.invoices = [{
         id: "demo-invoice",
         target: "house",
         number: "FV/DEMO/" + last.from.slice(0, 7),
+        kind: "full",
         from: last.from,
         to: last.to,
-        zones: Object.fromEntries(last.zones.filter((z) => z.name).map((z, i) => [z.name, Math.round(z.kwh * (i ? 0.99 : 1.015))])),
-        amount: Math.round(last.totals.total * 1.012 * 100) / 100,
+        zones: Object.fromEntries(tariff.zones.map((z) => [z.name, kwh.get(z.id)])),
+        lines: [
+          ...perZone(demoLabel("energy", language), "seller", "energy", (z) => z.price),
+          ...tariff.charges.flatMap((c) => perZone(c.name, c.by, "charge", (z) => chargePrice(c, z.id))),
+          ...tariff.fees.map((f) => ({ name: f.name, by: f.by, type: "fee", zone: "", quantity: 1, unit: "mc", price: f.amount, vat: tariff.vat })),
+        ],
+        amount: null,
         note: "Demo",
       }, ...next.invoices];
       return this.configure(next);

@@ -1,7 +1,7 @@
 import { languages, resolveLanguage, t as translate, list, number, money, day } from "./locale.js";
 import { chartSvg, esc, rangeLabel, splitBar, zoneName } from "./chart.js";
 import { TEMPLATES, tariffTemplate } from "./templates.js";
-import { zoneAt, billingStart, splitKey, dateKey, HOLIDAY } from "./tariff.mjs";
+import { zoneAt, billingStart, splitKey, dateKey, HOLIDAY, chargePrice, lineValues, tariffFor, invoiceAmount } from "./tariff.mjs";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -58,6 +58,8 @@ function toast(message, error = false) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => (node.className = ""), error ? 6000 : 2200);
 }
+
+const rate5 = (value) => new Intl.NumberFormat(resolveLanguage(lang), { minimumFractionDigits: 2, maximumFractionDigits: 5 }).format(value ?? 0);
 
 function applyData(next) {
   data = next;
@@ -190,15 +192,18 @@ function analysisBody(a) {
     <article class="card stat"><small>${t("energy")}</small><strong>${number(lang, total, total < 100 ? 2 : 1)} <span>kWh</span></strong>${splitBar(zones, total)}
       ${measured ? `<small class="muted">${t("measuredUntil", measured)}</small>` : ""}</article>
     <article class="card stat"><small>${t("totalCost")}</small><strong>${money(lang, a.totals.total, a.currency)}</strong>
-      <small class="muted">${t("energyCost")} ${money(lang, a.totals.energyCost, a.currency)} · ${t("fees")} ${money(lang, a.totals.fees, a.currency)}</small></article>
+      <small class="muted">${t("energyCost")} ${money(lang, a.totals.energyCost, a.currency)}${a.totals.charges ? ` · ${t("charges")} ${money(lang, a.totals.charges, a.currency)}` : ""} · ${t("fees")} ${money(lang, a.totals.fees, a.currency)}</small>
+      ${a.totals.seller && a.totals.operator ? `<small class="muted">${t("seller")} ${money(lang, a.totals.seller, a.currency)} · ${t("operator")} ${money(lang, a.totals.operator, a.currency)}</small>` : ""}</article>
     ${a.forecast ? `<article class="card stat forecast" title="${esc(t("forecastHint"))}"><small>${t("forecast")}</small><strong>${money(lang, a.forecast.total, a.currency)}</strong><small class="muted">≈ ${number(lang, a.forecast.kwh, 0)} kWh</small></article>` : ""}
   </section>
   <section class="card chart">${chartSvg(a, lang, { width: chartWidth(), height: chartWidth() < 500 ? 200 : 240 })}
     <div class="legend">${zones.map((z) => `<span><i style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</span>`).join("")}</div></section>
-  <section class="card"><table class="zones"><thead><tr><th>${t("zone")}</th><th>kWh</th><th>${t("share")}</th><th>${t("energyCost")}</th></tr></thead><tbody>
+  <section class="card"><table class="zones"><thead><tr><th>${t("zone")}</th><th>kWh</th><th>${t("share")}</th><th>${t("cost")}</th></tr></thead><tbody>
     ${zones.map((z) => `<tr><td><i class="dot" style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</td><td>${number(lang, z.kwh, 2)}</td><td>${total ? number(lang, (z.kwh / total) * 100, 1) + " %" : "—"}</td><td>${money(lang, z.cost, a.currency)}</td></tr>`).join("")}
-    ${a.totals.feeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td colspan="3">${esc(f.name)}</td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
+    ${a.totals.chargeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td>${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${number(lang, f.kwh, 2)}</td><td></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
+    ${a.totals.feeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td colspan="3">${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
     <tr class="sum"><td>${t("total")}</td><td>${number(lang, total, 2)}</td><td></td><td>${money(lang, a.totals.total, a.currency)}</td></tr>
+    ${a.totals.vat ? `<tr class="fee"><td colspan="3">${t("vatIncluded")}</td><td>${money(lang, a.totals.vat, a.currency)}</td></tr>` : ""}
   </tbody></table>${a.target.kind === "sum" ? `<p class="hint">${icon("sum")}${esc(a.target.meters.join(" + "))}</p>` : ""}</section>
   ${a.invoices.length ? `<section class="card"><h3>${icon("invoices")}${t("periodInvoices")}</h3>${a.invoices.map((v) => `<p class="row between"><span>${esc(v.number || t("invoice"))} · ${day(lang, v.from)} – ${day(lang, v.to)}</span><span>${number(lang, v.kwh, 0)} kWh${v.amount != null ? " · " + money(lang, v.amount, a.currency) : ""}</span></p>`).join("")}</section>` : ""}`;
 }
@@ -340,15 +345,18 @@ function scheduleGrid(tariff, month = Number(data.today.slice(5, 7))) {
 function renderTariffs(main) {
   const c = data.config;
   const unit = (fee) => t(fee.per === "day" ? "perDay" : fee.per === "year" ? "perYear" : "perMonth");
+  const rate = rate5;
   main.innerHTML = `<section class="section-head"><h2>${icon("tariffs")}${t("tariffs")}</h2><button class="primary" data-add>${icon("plus")}${t("addTariff")}</button></section>
   <div class="grid cards wide">${c.tariffs.map((x) => `<article class="card item"><header><h3>${esc(x.name)}</h3><div>
       <button class="ghost icon-only" data-copy="${esc(x.id)}" title="${t("copyNextYear")}" aria-label="${t("copyNextYear")}">${icon("copy")}</button>
       <button class="ghost icon-only" data-edit="${esc(x.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del="${esc(x.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p>${icon("calendar")}${tariffValidity(x)}</p>
-      <p class="chips">${x.zones.map((z) => `<span class="pill"><i class="dot" style="background:${esc(z.color)}"></i>${esc(z.name)} · ${money(lang, z.price, c.currency)}/kWh</span>`).join("")}</p>
+      <p class="chips">${x.zones.map((z) => `<span class="pill"><i class="dot" style="background:${esc(z.color)}"></i>${esc(z.name)} · ${rate5(z.price)} ${esc(c.currency)}/kWh</span>`).join("")}</p>
       ${scheduleGrid(x)}
-      ${x.fees.length ? `<p class="muted small">${x.fees.map((f) => `${esc(f.name)}: ${money(lang, f.amount, c.currency)} ${unit(f)}`).join(" · ")}</p>` : ""}</article>`).join("") || `<p class="muted">—</p>`}</div>`;
+      ${x.charges?.length ? `<p class="muted small">${x.charges.map((ch) => `${esc(ch.name)}: ${Object.keys(ch.zones).length ? x.zones.map((z) => rate(chargePrice(ch, z.id))).join(" / ") : rate(ch.price)}/kWh`).join(" · ")}</p>` : ""}
+      ${x.fees.length ? `<p class="muted small">${x.fees.map((f) => `${esc(f.name)}: ${money(lang, f.amount, c.currency)} ${unit(f)}`).join(" · ")}</p>` : ""}
+      <p class="muted small">${t("netPricesHint").split(".")[0]} · ${t("vatRate")} ${number(lang, x.vat ?? 0, 0)}</p></article>`).join("") || `<p class="muted">—</p>`}</div>`;
   $("[data-add]", main).onclick = () => tariffDialog();
   $$("[data-edit]", main).forEach((b) => (b.onclick = () => tariffDialog(c.tariffs.find((x) => x.id === b.dataset.edit))));
   $$("[data-copy]", main).forEach((b) => (b.onclick = () => {
@@ -371,9 +379,13 @@ function renderTariffs(main) {
   }));
 }
 
+const supplierSelect = (by) => `<select name="by" aria-label="${t("seller")} / ${t("operator")}">${["seller", "operator"].map((x) => `<option value="${x}" ${x === (by ?? "operator") ? "selected" : ""}>${t(x)}</option>`).join("")}</select>`;
+
 function tariffDialog(existing, copy = false) {
   const year = data.today.slice(0, 4);
   let draft = existing ? clone(existing) : tariffTemplate("G12", lang, { validFrom: year + "-01-01", validTo: year + "-12-31" });
+  draft.charges ??= [];
+  draft.vat ??= 0;
   if (!existing) draft.name = "G12 " + year;
   const isNew = !existing || copy;
   const days = list(lang, "weekdays"), months = list(lang, "monthNames");
@@ -384,12 +396,14 @@ function tariffDialog(existing, copy = false) {
   function body() {
     return `${isNew && !copy ? `<label>${t("template")}<select name="template"><option value="">${t("emptyTariff")}</option>${TEMPLATES.map((x) => `<option ${draft.name.startsWith(x + " ") ? "selected" : ""}>${x}</option>`).join("")}</select></label>` : ""}
     <div class="row"><label class="grow">${t("name")}<input name="name" required maxlength="60" value="${esc(draft.name)}"></label></div>
-    <div class="row"><label class="grow">${t("validFrom")}<input type="date" name="validFrom" value="${draft.validFrom}"></label><label class="grow">${t("validTo")}<input type="date" name="validTo" value="${draft.validTo}"></label></div>
+    <div class="row"><label class="grow">${t("validFrom")}<input type="date" name="validFrom" value="${draft.validFrom}"></label><label class="grow">${t("validTo")}<input type="date" name="validTo" value="${draft.validTo}"></label>
+      <label>${t("vatRate")}<input name="vat" type="number" min="0" max="100" step="0.1" value="${draft.vat ?? 0}" class="num"></label></div>
+    <p class="hint">${t("netPricesHint")}</p>
     <h3>${t("zones")}</h3>
     <div class="rows">${draft.zones.map((z) => `<div class="zone-row row" data-id="${esc(z.id)}">
       <input type="color" name="color" value="${esc(z.color)}" aria-label="${t("color")}">
       <input name="zoneName" required maxlength="40" value="${esc(z.name)}" aria-label="${t("name")}" class="grow">
-      <label class="inline">${t("price")}<input name="price" type="number" min="0" step="0.0001" value="${z.price}" class="num"> ${esc(cur())}</label>
+      <label class="inline">${t("energyPrice")}<input name="price" type="number" min="0" step="0.0001" value="${z.price}" class="num"> ${esc(cur())}</label>
       <button type="button" class="ghost icon-only" data-remove-zone="${esc(z.id)}" ${draft.zones.length < 2 ? "disabled" : ""} aria-label="${t("delete")}">${icon("trash")}</button></div>`).join("")}</div>
     <button type="button" data-add-zone ${draft.zones.length >= 8 ? "disabled" : ""}>${icon("plus")}${t("addZone")}</button>
     <label>${t("defaultZone")}<select name="defaultZone">${zoneOptions(draft.defaultZone)}</select></label>
@@ -403,9 +417,24 @@ function tariffDialog(existing, copy = false) {
       <div class="days">${months.map((m, k) => `<label class="toggle"><input type="checkbox" name="month" value="${k + 1}" ${r.months.includes(k + 1) ? "checked" : ""}><span>${m}</span></label>`).join("")}</div></details></div>`).join("")}</div>
     <button type="button" data-add-rule>${icon("plus")}${t("addRule")}</button>
     <h3>${t("schedule")}</h3><div class="preview">${scheduleGrid(draft)}</div>
+    <h3>${t("charges")}</h3><p class="hint">${t("chargesHint")}</p>
+    <div class="rows">${(draft.charges ?? []).map((c, i) => {
+      const zoned = Object.keys(c.zones ?? {}).length > 0 && draft.zones.length > 1;
+      const priceInput = (value, zone) => `<input type="number" min="0" step="0.00001" value="${value ?? 0}" class="num" ${zone ? `data-zone="${esc(zone.id)}" aria-label="${esc(zone.name)}"` : `name="chargePrice" aria-label="${t("price")}"`}>`;
+      return `<div class="charge-row" data-index="${i}"><div class="row">
+      <input name="chargeName" required maxlength="60" value="${esc(c.name)}" class="grow" aria-label="${t("name")}">
+      ${supplierSelect(c.by)}
+      <select name="mode" ${draft.zones.length < 2 ? "disabled" : ""}><option value="all">${t("allZones")}</option><option value="zone" ${zoned ? "selected" : ""}>${t("perZone")}</option></select>
+      <button type="button" class="ghost icon-only" data-remove-charge="${i}" aria-label="${t("delete")}">${icon("trash")}</button></div>
+      <div class="row prices">${zoned
+        ? draft.zones.map((z) => `<label class="inline"><i class="dot" style="background:${esc(z.color)}"></i>${esc(z.name)} ${priceInput(c.zones[z.id] ?? c.price, z)}</label>`).join("")
+        : `<label class="inline">${t("price")} ${priceInput(c.price)}</label>`} <span class="muted">${esc(cur())}/kWh</span></div></div>`;
+    }).join("")}</div>
+    <button type="button" data-add-charge ${(draft.charges ?? []).length >= 30 ? "disabled" : ""}>${icon("plus")}${t("addCharge")}</button>
     <h3>${t("fees")}</h3>
     <div class="rows">${draft.fees.map((f, i) => `<div class="fee-row row" data-index="${i}">
       <input name="feeName" required maxlength="60" value="${esc(f.name)}" class="grow" aria-label="${t("name")}">
+      ${supplierSelect(f.by)}
       <input name="amount" type="number" min="0" step="0.01" value="${f.amount}" class="num" aria-label="${t("amount")}"> ${esc(cur())}
       <select name="per">${["month", "day", "year"].map((p) => `<option value="${p}" ${p === f.per ? "selected" : ""}>${t(p === "day" ? "perDay" : p === "year" ? "perYear" : "perMonth")}</option>`).join("")}</select>
       <button type="button" class="ghost icon-only" data-remove-fee="${i}" aria-label="${t("delete")}">${icon("trash")}</button></div>`).join("")}</div>
@@ -425,7 +454,17 @@ function tariffDialog(existing, copy = false) {
       days: $$("[name=day]:checked", row).map((x) => Number(x.value)),
       months: $$("[name=month]:checked", row).map((x) => Number(x.value)),
     }));
-    draft.fees = $$(".fee-row", form).map((row) => ({ name: row.querySelector("[name=feeName]").value, amount: Number(row.querySelector("[name=amount]").value || 0), per: row.querySelector("[name=per]").value }));
+    draft.vat = Number(form.vat.value || 0);
+    draft.charges = $$(".charge-row", form).map((row) => {
+      const zoneInputs = $$("[data-zone]", row), flat = row.querySelector("[name=chargePrice]");
+      const price = Number((flat ?? zoneInputs[0])?.value || 0);
+      const perZone = row.querySelector("[name=mode]").value === "zone";
+      const zones = !perZone ? {} : zoneInputs.length
+        ? Object.fromEntries(zoneInputs.map((x) => [x.dataset.zone, Number(x.value || 0)]))
+        : Object.fromEntries(draft.zones.map((z) => [z.id, price]));
+      return { name: row.querySelector("[name=chargeName]").value, by: row.querySelector("[name=by]").value, price, zones };
+    });
+    draft.fees = $$(".fee-row", form).map((row) => ({ name: row.querySelector("[name=feeName]").value, by: row.querySelector("[name=by]").value, amount: Number(row.querySelector("[name=amount]").value || 0), per: row.querySelector("[name=per]").value }));
   }
 
   const form = dialog(isNew ? t("addTariff") : esc(draft.name), body(), async (f) => {
@@ -445,7 +484,7 @@ function tariffDialog(existing, copy = false) {
     if (template) template.onchange = () => {
       read(form);
       const keep = { name: draft.name, validFrom: draft.validFrom, validTo: draft.validTo };
-      draft = template.value ? tariffTemplate(template.value, lang, keep) : { ...keep, zones: [{ id: "all", name: translate(lang, "zone") + " 1", color: "#f2a516", price: 0 }], rules: [], fees: [], defaultZone: "all" };
+      draft = template.value ? tariffTemplate(template.value, lang, keep) : { ...keep, vat: 0, zones: [{ id: "all", name: translate(lang, "zone") + " 1", color: "#f2a516", price: 0 }], rules: [], charges: [], fees: [], defaultZone: "all" };
       draft.name = template.value ? template.value + " " + (keep.validFrom.slice(0, 4) || year) : keep.name;
       delete draft.id;
       redraw();
@@ -464,9 +503,15 @@ function tariffDialog(existing, copy = false) {
     };
     $("[data-add-fee]", form).onclick = () => {
       read(form);
-      draft.fees.push({ name: t("fees"), amount: 0, per: "month" });
+      draft.fees.push({ name: t("fees"), by: "operator", amount: 0, per: "month" });
       redraw();
     };
+    $("[data-add-charge]", form).onclick = () => {
+      read(form);
+      draft.charges.push({ name: t("charges"), by: "operator", price: 0, zones: {} });
+      redraw();
+    };
+    $$("[data-remove-charge]", form).forEach((b) => (b.onclick = () => { read(form); draft.charges.splice(Number(b.dataset.removeCharge), 1); redraw(); }));
     $$("[data-remove-zone]", form).forEach((b) => (b.onclick = () => {
       read(form);
       draft.zones = draft.zones.filter((z) => z.id !== b.dataset.removeZone);
@@ -479,6 +524,7 @@ function tariffDialog(existing, copy = false) {
     $(".body", form).oninput = $(".body", form).onchange = (event) => {
       if (event.target.name === "template") return;
       read(form);
+      if (event.target.name === "mode" && event.type === "change") return redraw();
       $(".preview", form).innerHTML = scheduleGrid(draft);
     };
   }
@@ -523,7 +569,14 @@ function renderInvoices(main) {
   ${chart}
   ${rows.length ? rows.map((v) => {
     const cmp = comparisons.get(v.id);
-    return `<article class="card invoice"><header><h3>${esc(v.number || t("invoice"))} <small class="muted">${esc(targetName(v.target))} · ${day(lang, v.from)} – ${day(lang, v.to)}</small></h3><div>
+    const tariff = tariffOfTarget(v.target, v.from);
+    const differ = v.lines.filter((l) => rateDiffers(l, tariff)).length;
+    const lineRows = v.lines.map((l) => {
+      const rate = tariffRate(l, tariff), bad = rateDiffers(l, tariff);
+      return `<tr><td>${esc(l.name)} <small class="muted">${t(l.by)}</small></td><td>${esc(l.zone || t("allZones"))}</td><td>${number(lang, l.quantity, 3).replace(/[,.]?0+$/, "")} ${esc(l.unit)}</td>
+        <td>${rate5(l.price)}</td><td class="${bad ? "down" : ""}">${rate == null ? "—" : rate5(rate)}</td><td>${money(lang, lineValues(l).gross, c.currency)}</td></tr>`;
+    }).join("");
+    return `<article class="card invoice"><header><h3>${esc(v.number || t("invoice"))} <small class="muted">${esc(targetName(v.target))} · ${day(lang, v.from)} – ${day(lang, v.to)} · ${kindLabel(v.kind)}</small></h3><div>
       <button class="ghost icon-only" data-edit="${esc(v.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del="${esc(v.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       ${!cmp ? `<p class="muted">${t("loading")}</p>` : cmp.error ? `<p class="error">${esc(cmp.error)}</p>` : `<table class="zones"><thead><tr><th>${t("zone")}</th><th>${t("invoiced")}</th><th>${t("measured")}</th><th>${t("difference")}</th></tr></thead><tbody>
@@ -531,11 +584,18 @@ function renderInvoices(main) {
         <tr class="sum"><td>kWh</td><td>${number(lang, cmp.invoicedKwh, 1)}</td><td>${number(lang, cmp.measuredKwh, 1)}</td><td>${diff(cmp.kwhDifference, "kWh")}</td></tr>
         <tr class="sum"><td>${t("totalCost")}</td><td>${cmp.amount == null ? "—" : money(lang, cmp.amount, c.currency)}</td><td>${money(lang, cmp.estimated, c.currency)} <small class="muted">(${t("estimated")})</small></td><td>${diff(cmp.amountDifference)}</td></tr></tbody></table>
         ${cmp.coverage < 0.98 ? `<p class="warn small">${icon("alert")}${t("coverage", number(lang, cmp.coverage * 100, 0) + " %")}</p>` : ""}`}
+      ${v.lines.length ? `<details class="invoice-lines"><summary>${t("lines")} (${v.lines.length}) · <span class="${differ ? "down" : "up"}">${differ ? t("ratesDiffer", differ) : t("ratesMatch")}</span></summary>
+        <div class="scroll"><table class="zones"><thead><tr><th>${t("name")}</th><th>${t("zone")}</th><th>${t("quantity")}</th><th>${t("netPrice")}</th><th>${t("tariffRate")}${tariff ? ` <small class="muted">${esc(tariff.name)}</small>` : ""}</th><th>${t("gross")}</th></tr></thead><tbody>${lineRows}</tbody></table></div>
+        ${tariff && differ ? `<button type="button" data-apply="${esc(v.id)}">${icon("tariffs")}${t("applyRates")}</button>` : ""}</details>` : ""}
       ${v.note ? `<p class="muted small">${esc(v.note)}</p>` : ""}</article>`;
   }).join("") : `<p class="card muted">${t("noInvoices")}</p>`}`;
   $("#filter", main).onchange = (e) => { state.invoiceFilter = e.target.value; render(); };
   $("[data-add]", main).onclick = () => invoiceDialog();
   $$("[data-edit]", main).forEach((b) => (b.onclick = () => invoiceDialog(c.invoices.find((v) => v.id === b.dataset.edit))));
+  $$("[data-apply]", main).forEach((b) => (b.onclick = () => {
+    const invoice = c.invoices.find((v) => v.id === b.dataset.apply);
+    tariffDialog(applyRates(invoice, tariffOfTarget(invoice.target, invoice.from)));
+  }));
   $$("[data-del]", main).forEach((b) => (b.onclick = () => {
     const invoice = c.invoices.find((v) => v.id === b.dataset.del);
     if (!confirmDelete(invoice.number || day(lang, invoice.from))) return;
@@ -547,6 +607,78 @@ function renderInvoices(main) {
     api("api/invoices").then((result) => { state.invoices = result; if (state.tab === "invoices") render(); }).catch((e) => toast(e.message, true));
 }
 
+const norm = (value) => String(value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+const kindLabel = (kind) => t(kind === "seller" ? "kindSeller" : kind === "operator" ? "kindOperator" : "kindFull");
+
+function tariffOfTarget(targetId, key) {
+  const target = targetList().find((x) => x.id === targetId);
+  const meter = target?.kind === "sum" ? data.config.meters.find((m) => target.meters.includes(m.id)) : target;
+  return meter ? tariffFor(data.config.tariffs, meter.tariffs, key) : undefined;
+}
+
+// Maps a zone read from an invoice ("szczytowa", peak/off-peak hint) to a tariff zone name.
+function zoneFor(tariff, hint, label) {
+  const zones = tariff?.zones ?? [];
+  const exact = zones.find((z) => norm(z.name) === norm(label));
+  if (exact) return exact.name;
+  if (hint === "offpeak") return (zones.find((z) => z.id === "night") ?? zones[1] ?? zones[0])?.name ?? label;
+  if (hint === "peak") return (zones.find((z) => z.id === "day") ?? zones[0])?.name ?? label;
+  if (hint === "all") return zones.length === 1 ? zones[0].name : "";
+  return label ?? "";
+}
+
+const same = (values) => values.length && values.every((x) => Math.abs(x - values[0]) < 1e-9) ? values[0] : null;
+
+function tariffRate(line, tariff) {
+  if (!tariff) return null;
+  const zone = tariff.zones.find((z) => norm(z.name) === norm(line.zone));
+  if (line.type === "energy") return zone ? zone.price : line.zone ? null : same(tariff.zones.map((z) => z.price));
+  if (line.type === "charge") {
+    const charge = tariff.charges?.find((c) => norm(c.name) === norm(line.name));
+    if (!charge) return null;
+    return zone ? chargePrice(charge, zone.id) : line.zone ? null : same(tariff.zones.map((z) => chargePrice(charge, z.id)));
+  }
+  const fee = tariff.fees.find((f) => norm(f.name) === norm(line.name));
+  return fee && fee.per === (/^(d|dni|dzie|day)/i.test(line.unit) ? "day" : "month") ? fee.amount : null;
+}
+
+const rateDiffers = (line, tariff) => {
+  const rate = tariffRate(line, tariff);
+  return rate == null || Math.abs(rate - line.price) > 1e-6;
+};
+
+// Returns a copy of the tariff with the invoice rates applied; unknown charges and fees are added.
+function applyRates(invoice, source) {
+  const tariff = clone(source);
+  tariff.charges ??= [];
+  const zoneOf = (line) => tariff.zones.find((z) => norm(z.name) === norm(line.zone));
+  const vats = invoice.lines.map((l) => l.vat);
+  const vat = vats.sort((a, b) => vats.filter((x) => x === b).length - vats.filter((x) => x === a).length)[0];
+  if (vat != null) tariff.vat = vat;
+  for (const line of invoice.lines) {
+    const zone = zoneOf(line);
+    if (line.zone && !zone) continue;
+    if (line.type === "energy") for (const z of zone ? [zone] : tariff.zones) z.price = line.price;
+    else if (line.type === "charge") {
+      let charge = tariff.charges.find((c) => norm(c.name) === norm(line.name));
+      if (!charge) tariff.charges.push((charge = { name: line.name, by: line.by, price: line.price, zones: {} }));
+      if (zone) charge.zones = { ...Object.fromEntries(tariff.zones.map((z) => [z.id, chargePrice(charge, z.id)])), [zone.id]: line.price };
+      else { charge.price = line.price; charge.zones = {}; }
+    } else {
+      const per = /^(d|dni|dzie|day)/i.test(line.unit) ? "day" : "month";
+      const fee = tariff.fees.find((f) => norm(f.name) === norm(line.name));
+      if (fee) Object.assign(fee, { amount: line.price, per });
+      else tariff.fees.push({ name: line.name, by: line.by, amount: line.price, per });
+    }
+  }
+  for (const charge of tariff.charges) {
+    const flat = same(Object.values(charge.zones));
+    if (Object.keys(charge.zones).length && flat != null) { charge.price = flat; charge.zones = {}; }
+    else if (Object.keys(charge.zones).length) charge.price = Object.values(charge.zones)[0];
+  }
+  return tariff;
+}
+
 function invoiceDialog(invoice) {
   const first = state.invoiceFilter || state.target || targetList()[0].id;
   const billingDayOf = (id) => targetList().find((x) => x.id === id)?.billingDay ?? 1;
@@ -556,7 +688,8 @@ function invoiceDialog(invoice) {
     return { from: dateKey(y, m, d), to: dateKey(y, m + 1, d - 1) };
   };
   const lastMonth = billingStart(data.today, billingDayOf(first), -1).slice(0, 7);
-  const v = invoice ?? { target: first, number: "", ...periodOf(first, lastMonth), zones: {}, amount: null, note: "" };
+  const v = invoice ? clone(invoice) : { target: first, number: "", kind: "full", ...periodOf(first, lastMonth), zones: {}, lines: [], amount: null, note: "" };
+  let lines = v.lines ?? [];
   const zoneFields = (target, from, values) => {
     const zones = zonesFor(target, from);
     const names = [...new Set([...zones.map((z) => z.name), ...Object.keys(values)])];
@@ -564,27 +697,87 @@ function invoiceDialog(invoice) {
     return names.map((name) => `<label class="inline zone-kwh"><span><i class="dot" style="background:${esc(zones.find((z) => z.name === name)?.color ?? "#9aa7b1")}"></i>${esc(name)}</span>
       <input name="kwh" data-zone="${esc(name)}" type="number" min="0" step="0.001" value="${values[name] ?? ""}" class="num"> kWh</label>`).join("");
   };
+  const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
+  const linesHtml = () => {
+    const zones = zonesFor(form?.target.value ?? v.target, form?.from.value ?? v.from).map((z) => z.name);
+    return lines.map((l, i) => {
+      const names = [...new Set([...zones, ...(l.zone ? [l.zone] : [])])];
+      return `<div class="line-row" data-index="${i}">
+        <input name="lineName" required maxlength="80" value="${esc(l.name)}" aria-label="${t("name")}" class="line-name">
+        ${supplierSelect(l.by)}
+        <select name="type" aria-label="${t("invoiceKind")}">${option("energy", t("typeEnergy"), l.type)}${option("charge", t("typeCharge"), l.type)}${option("fee", t("typeFee"), l.type)}</select>
+        <select name="zone" aria-label="${t("zone")}">${option("", t("allZones"), l.zone)}${names.map((z) => option(z, z, l.zone)).join("")}</select>
+        <label class="inline">${t("quantity")}<input name="quantity" type="number" step="any" value="${l.quantity}" class="num"></label>
+        <input name="unit" maxlength="12" value="${esc(l.unit)}" aria-label="${t("unit")}" class="unit">
+        <label class="inline">${t("netPrice")}<input name="price" type="number" step="any" value="${l.price}" class="num"></label>
+        <label class="inline">VAT<input name="vat" type="number" min="0" max="100" step="any" value="${l.vat}" class="num short"> %</label>
+        <output class="gross">${money(lang, lineValues(l).gross, cur())}</output>
+        <button type="button" class="ghost icon-only" data-remove-line="${i}" aria-label="${t("delete")}">${icon("trash")}</button></div>`;
+    }).join("");
+  };
+  const readLines = () => (lines = $$(".line-row", form).map((row) => ({
+    name: $("[name=lineName]", row).value.trim(),
+    by: $("[name=by]", row).value,
+    type: $("[name=type]", row).value,
+    zone: $("[name=zone]", row).value,
+    quantity: Number($("[name=quantity]", row).value || 0),
+    unit: $("[name=unit]", row).value.trim(),
+    price: Number($("[name=price]", row).value || 0),
+    vat: Number($("[name=vat]", row).value || 0),
+  })));
   const form = dialog(invoice ? t("invoice") : t("addInvoice"), `
+    <label class="drop" data-pdf>${icon("upload")}<span>${t("dropPdf")}</span><input type="file" accept="application/pdf,.pdf" name="pdf"></label>
+    <p class="hint pdf-status" role="status"></p>
     <p class="hint">${t("invoiceHint")}</p>
-    <label>${t("meter")}<select name="target">${targetList().map((x) => `<option value="${esc(x.id)}" ${x.id === v.target ? "selected" : ""}>${x.kind === "sum" ? "Σ " : ""}${esc(x.name)}</option>`).join("")}</select></label>
+    <div class="row"><label class="grow">${t("meter")}<select name="target">${targetList().map((x) => `<option value="${esc(x.id)}" ${x.id === v.target ? "selected" : ""}>${x.kind === "sum" ? "Σ " : ""}${esc(x.name)}</option>`).join("")}</select></label>
+    <label class="grow">${t("invoiceKind")}<select name="kind">${["full", "seller", "operator"].map((k) => option(k, kindLabel(k), v.kind ?? "full")).join("")}</select></label></div>
     <div class="row"><label class="grow">${t("invoiceMonth")}<input type="month" name="month" value="${v.from.slice(0, 7)}"></label>
     <label class="grow">${t("invoiceNumber")}<input name="number" maxlength="60" value="${esc(v.number)}"></label></div>
     <div class="row"><label class="grow">${t("from")}<input type="date" name="from" required value="${v.from}"></label><label class="grow">${t("to")}<input type="date" name="to" required value="${v.to}"></label></div>
     <fieldset><legend>kWh</legend><div class="zone-fields">${zoneFields(v.target, v.from, v.zones)}</div><p class="hint measured"></p></fieldset>
-    <label>${t("grossAmount")}<span class="inline"><input name="amount" type="number" min="0" step="0.01" value="${v.amount ?? ""}" class="num"> ${esc(cur())}</span></label>
-    <label>${t("note")}<input name="note" maxlength="300" value="${esc(v.note)}"></label>`,
+    <h3>${icon("invoices")}${t("lines")}</h3><p class="hint">${t("linesHint")}</p>
+    <div class="rows lines"></div>
+    <button type="button" data-add-line>${icon("plus")}${t("addLine")}</button>
+    <div class="row"><label class="grow">${t("grossAmount")}<span class="inline"><input name="amount" type="number" min="0" step="0.01" value="${v.amount ?? ""}" class="num"> ${esc(cur())}</span></label>
+    <label class="grow">${t("note")}<input name="note" maxlength="300" value="${esc(v.note)}"></label></div>`,
     async (f) => {
+      readLines();
       const zones = {};
       for (const input of $$("[name=kwh]", f)) if (input.value !== "") zones[input.dataset.zone] = Number(input.value);
       const item = {
         id: invoice?.id ?? slug("invoice_" + f.from.value, allIds()),
-        target: f.target.value, number: f.number.value.trim(), from: f.from.value, to: f.to.value, zones,
+        target: f.target.value, kind: f.kind.value, number: f.number.value.trim(), from: f.from.value, to: f.to.value, zones,
+        lines: lines.filter((l) => l.name),
         amount: f.amount.value === "" ? null : Number(f.amount.value), note: f.note.value.trim(),
       };
       const next = clone(data.config);
       next.invoices = invoice ? next.invoices.map((x) => (x.id === invoice.id ? item : x)) : [item, ...next.invoices];
+      state.invoices = null;
       await saveConfig(next);
-    });
+    }, { wide: true });
+  const updateTotal = () => {
+    const total = invoiceAmount({ amount: null, lines });
+    form.amount.placeholder = total == null ? "" : number(lang, total, 2) + " · " + t("sumOfLines");
+  };
+  const drawLines = () => {
+    $(".lines", form).innerHTML = linesHtml();
+    $$("[data-remove-line]", form).forEach((b) => (b.onclick = () => { readLines(); lines.splice(Number(b.dataset.removeLine), 1); drawLines(); }));
+    updateTotal();
+  };
+  $(".lines", form).oninput = (event) => {
+    readLines();
+    const row = event.target.closest(".line-row");
+    if (row) $(".gross", row).textContent = money(lang, lineValues(lines[Number(row.dataset.index)]).gross, cur());
+    updateTotal();
+  };
+  $("[data-add-line]", form).onclick = () => {
+    readLines();
+    lines.push({ name: "", by: form.kind.value === "seller" ? "seller" : "operator", type: "charge", zone: "", quantity: 0, unit: "kWh", price: 0, vat: tariffOfTarget(form.target.value, form.from.value)?.vat ?? 0 });
+    drawLines();
+    $$("[name=lineName]", form).at(-1).focus();
+  };
+  drawLines();
+
   let request = 0;
   async function measured() {
     const id = ++request, hint = $(".measured", form);
@@ -596,15 +789,20 @@ function invoiceDialog(invoice) {
         const z = a.zones.find((x) => x.name === input.dataset.zone);
         input.placeholder = z ? number(lang, z.kwh, 1) : "";
       }
-      hint.textContent = `${t("measured")}: ${a.zones.filter((z) => z.kwh).map((z) => zoneName(lang, z.name) + " " + number(lang, z.kwh, 1) + " kWh").join(" · ") || "0 kWh"} · ${t("estimated")} ${money(lang, a.totals.total, a.currency)}`;
+      const part = form.kind.value === "seller" ? a.totals.seller : form.kind.value === "operator" ? a.totals.operator : a.totals.total;
+      hint.textContent = `${t("measured")}: ${a.zones.filter((z) => z.kwh).map((z) => zoneName(lang, z.name) + " " + number(lang, z.kwh, 1) + " kWh").join(" · ") || "0 kWh"} · ${t("estimated")} ${money(lang, part, a.currency)}`;
     } catch (error) {
       if (id === request) hint.textContent = error.message;
     }
   }
-  const refreshZones = () => {
-    const values = {};
-    for (const input of $$("[name=kwh]", form)) if (input.value !== "") values[input.dataset.zone] = input.value;
+  const refreshZones = (values, keepLines = false) => {
+    if (!values) {
+      values = {};
+      for (const input of $$("[name=kwh]", form)) if (input.value !== "") values[input.dataset.zone] = input.value;
+    }
     $(".zone-fields", form).innerHTML = zoneFields(form.target.value, form.from.value, values);
+    if (!keepLines) readLines();
+    drawLines();
     measured();
   };
   form.month.onchange = () => {
@@ -615,7 +813,44 @@ function invoiceDialog(invoice) {
     refreshZones();
   };
   form.target.onchange = () => form.month.onchange();
-  form.from.onchange = form.to.onchange = refreshZones;
+  form.from.onchange = form.to.onchange = () => refreshZones();
+  form.kind.onchange = measured;
+
+  const status = $(".pdf-status", form), drop = $("[data-pdf]", form);
+  async function loadPdf(file) {
+    if (!file) return;
+    status.classList.remove("error");
+    status.textContent = t("readingPdf");
+    try {
+      const response = await fetch("api/invoice-pdf", { method: "POST", headers: { "Content-Type": "application/pdf" }, body: file });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || response.statusText);
+      if (result.from && result.to) {
+        form.from.value = result.from;
+        form.to.value = result.to;
+        form.month.value = result.from.slice(0, 7);
+      }
+      if (result.number) form.number.value = result.number;
+      form.kind.value = result.kind ?? "full";
+      const tariff = tariffOfTarget(form.target.value, form.from.value);
+      lines = result.lines.map((l) => ({ name: l.name, by: l.by, type: l.type, zone: zoneFor(tariff, l.zoneHint, l.zoneLabel), quantity: l.quantity, unit: l.unit, price: l.price, vat: l.vat }));
+      const values = {};
+      for (const z of result.zones) {
+        const name = zoneFor(tariff, z.hint, z.label) || z.label;
+        values[name] = (Number(values[name]) || 0) + z.kwh;
+      }
+      form.amount.value = result.lines.length || result.amount == null ? "" : result.amount;
+      refreshZones(values, true);
+      status.textContent = t("pdfRead", result.lines.length);
+    } catch (error) {
+      status.classList.add("error");
+      status.textContent = error.message;
+    }
+  }
+  $("[name=pdf]", form).onchange = (e) => loadPdf(e.target.files[0]);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); loadPdf(e.dataTransfer.files[0]); };
   measured();
 }
 
