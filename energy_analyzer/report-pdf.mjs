@@ -209,17 +209,41 @@ export function settlementPdf(report, { language = "en", currency = "PLN", creat
 
   table(
     [{ label: t("zone"), w: 2, dot: true }, { label: t("invoiced"), w: 1.3 }, { label: t("production"), w: 1.3 }, { label: t("billedNet"), w: 1.3 },
-      { label: t("measured"), w: 1.3 }, { label: t("unexplained"), w: 1.3 }, { label: t("explained"), w: 1 }],
+      { label: t("measured"), w: 1.3 }, { label: t("remainingUsage"), w: 1.3 }, { label: t("explained"), w: 1 }],
     [...report.zones.map((z) => ({ dot: z.color, cells: [z.name, kwh(z.invoiced), kwh(z.production), kwh(z.billed), kwh(z.measured), kwh(z.unexplained), pct(z.share)] })),
       { cells: [t("total"), kwh(tot.invoiced), kwh(tot.production), kwh(tot.billed), kwh(tot.measured), kwh(tot.unexplained), pct(tot.share)] }],
     { sum: true },
   );
   table(
-    [{ label: t("meter"), w: 3, dot: true }, { label: "kWh", w: 1.4 }, { label: t("share"), w: 1.2 }, { label: t("estimatedCost"), w: 1.8 }],
+    [{ label: t("meter"), w: 3, dot: true }, { label: "kWh", w: 1.4 }, { label: t("share"), w: 1.2 }, { label: `${t("cost")} (${t("gross")})`, w: 1.8 }],
     [...report.meters.map((m, i) => ({ dot: colorOf(i), cells: [m.name, kwh(m.kwh), pct(m.share), cash(m.cost)] })),
-      { cells: [t("total"), kwh(tot.measured), pct(tot.share), cash(tot.cost)] }],
+      { cells: [t("estimatedCost"), kwh(tot.measured), pct(tot.share), cash(tot.cost)] },
+      { cells: [t("fixedFeeTotal"), "", "", cash(tot.fixedFees)] },
+      { cells: [t("remainingCost"), kwh(tot.unexplained), "", cash(tot.unexplainedCost)] }],
     { sum: true },
   );
+
+  if (report.daily) {
+    const { daily } = report;
+    const amount = (v) => v == null ? "—" : number(language, v, 2);
+    const stats = (s) => [amount(s?.min), amount(s?.average), amount(s?.max)];
+    c.ensure(58);
+    c.text(M, c.y, `${t("settlementDailyTitle")} (kWh)`, { size: 11, bold: true });
+    c.y += 14;
+    table(
+      [{ label: t("zone"), w: 1.5 }, { label: t("dailyUsageSource"), w: 2.5 }, { label: t("minimum"), w: 1 },
+        { label: t("average"), w: 1 }, { label: t("maximum"), w: 1 }, { label: t("dailyRemainder"), w: 1.7 }],
+      [...daily.zones, { ...daily.total, name: t("total") }].flatMap((r) => [
+        { cells: [r.name || t("noTariff"), t("subMeters"), ...stats(r.measured), "—"] },
+        { cells: ["", t("settlementDailyEstimate"), ...stats(r.estimated), amount(r.remainderAverage)] },
+      ]),
+    );
+    for (const line of c.wrap(t("settlementDailyHint", daily.measuredDays, daily.days), W - 2 * M, 8)) {
+      c.ensure(12);
+      c.text(M, c.y, line, { size: 8, color: "#38444d" });
+      c.y += 12;
+    }
+  }
 
   // Timeline of sub-meter consumption.
   if (report.buckets.length) {

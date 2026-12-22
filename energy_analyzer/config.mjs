@@ -192,6 +192,7 @@ export function validate(input) {
       zones,
       meters,
       amount: s.amount == null || s.amount === "" ? null : number(s.amount, label + " amount", 0, 1e8),
+      fixedFees: s.fixedFees == null || s.fixedFees === "" ? null : number(s.fixedFees, label + " fixed fees", 0, 1e8),
       note: s.note ? text(s.note, label + " note", 300) : "",
     };
   }), "id", "Settlement identifiers").sort((a, b) => b.from.localeCompare(a.from));

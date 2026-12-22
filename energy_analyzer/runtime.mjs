@@ -2,11 +2,11 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { defaults, fromBackup, validate } from "./config.mjs";
-import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, settle, VIEWS } from "./tariff.mjs";
+import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, round, settle, variableCost, VIEWS } from "./tariff.mjs";
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.5";
+export const VERSION = "0.3.6";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -165,8 +165,11 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     if (!connected && meters.some((m) => !m.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
     const range = resolveRange({ view: "custom", from: settlement.from, to: settlement.to }, now(), timeZone);
     const readings = await Promise.all(meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
-    const run = (list) => analyze({ readings: list, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now() });
-    return settle(settlement, run(readings), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })));
+    const current = now();
+    const run = (list, includeDailyUsage = false) => analyze({
+      readings: list, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: current, includeDailyUsage,
+    });
+    return settle(settlement, run(readings, true), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })));
   }
 
   async function settlements() {
@@ -391,6 +394,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       }, ...next.invoices];
       // A sample operator bill explained by two sub-meters; the rest stays unexplained.
       const both = await analysis({ target: "house_total", view: "billing", offset: -1 });
+      const fixedFees = 45;
       next.settlements = [{
         id: "demo-settlement",
         number: "OSD/DEMO/" + both.from.slice(0, 7),
@@ -400,7 +404,8 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         kind: "operator",
         zones: both.zones.filter((z) => z.kwh).map((z, i) => ({ name: z.name, kwh: Math.round(z.kwh * 1.12), production: i ? 0 : Math.round(z.kwh * 0.2) })),
         meters: ["house", "heat_pump"],
-        amount: null,
+        amount: round(variableCost(both.totals, "operator") * 1.12 + fixedFees, 2),
+        fixedFees,
         note: "Demo",
       }, ...next.settlements];
       return this.configure(next);

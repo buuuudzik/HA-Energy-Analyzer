@@ -87,6 +87,9 @@ test("settlements are validated", () => {
   assert.deepEqual(config.settlements[0].zones, [{ name: "Dzienna", kwh: 100.5, production: 0 }]);
   assert.deepEqual(config.settlements[0].meters, ["house"]);
   assert.equal(config.settlements[0].amount, null);
+  assert.equal(config.settlements[0].fixedFees, null);
+  assert.equal(validate({ ...base(), settlements: [{ ...settlement, fixedFees: "42,34" }] }).settlements[0].fixedFees, 42.34);
+  assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, fixedFees: -1 }] }), /fixed fees/);
   assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, meters: ["gone"] }] }), /meter/);
   assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, zones: [] }] }), /zone/);
   assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, to: "2025-12-31" }] }), /ends before/);

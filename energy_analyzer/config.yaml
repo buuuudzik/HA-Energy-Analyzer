@@ -1,6 +1,6 @@
 name: Energy Analyzer
 url: https://github.com/buuuudzik/HA-Energy-Analyzer
-version: "0.3.5"
+version: "0.3.6"
 slug: energy_analyzer
 description: Analyze energy meters with time-of-use tariffs, billing periods and invoices
 arch: [amd64, aarch64]

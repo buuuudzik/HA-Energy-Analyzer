@@ -975,6 +975,25 @@ function reportRows(list) {
     <button class="ghost icon-only" data-del-report="${e.id}" aria-label="${t("delete")}">${icon("trash")}</button></span></li>`).join("");
 }
 
+function settlementDailyTable(daily) {
+  const value = (v) => v == null ? "—" : number(lang, v, 2);
+  const stats = (s) => `<td>${value(s?.min)}</td><td><strong>${value(s?.average)}</strong></td><td>${value(s?.max)}</td>`;
+  const rows = [...daily.zones.map((z) => ({ ...z, label: zoneName(lang, z.name) })), { ...daily.total, label: t("total") }];
+  return `<section class="settlement-daily">
+    <h3>${t("settlementDailyTitle")} (kWh)</h3>
+    <div class="scroll"><table class="zones"><thead><tr>
+      <th scope="col">${t("zone")}</th><th scope="col">${t("dailyUsageSource")}</th>
+      <th scope="col">${t("minimum")}</th><th scope="col">${t("average")}</th><th scope="col">${t("maximum")}</th>
+      <th scope="col">${t("dailyRemainder")}</th>
+    </tr></thead>
+    ${rows.map((r) => `<tbody><tr>
+      <th scope="rowgroup" rowspan="2">${esc(r.label)}</th><td>${t("subMeters")}</td>${stats(r.measured)}<td>—</td>
+    </tr><tr><td>${t("settlementDailyEstimate")}</td>${stats(r.estimated)}<td>${value(r.remainderAverage)}</td></tr></tbody>`).join("")}
+    </table></div>
+    <p class="hint">${t("settlementDailyHint", number(lang, daily.measuredDays, 0), number(lang, daily.days, 0))}</p>
+  </section>`;
+}
+
 function renderSettlements(main) {
   const c = data.config;
   const results = new Map((state.settlements ?? []).map((x) => [x.id, x]));
@@ -998,13 +1017,18 @@ function renderSettlements(main) {
         <div class="stat"><small>${t("estimatedCost")}</small><strong>${money(lang, tot.cost, c.currency)}</strong>${tot.amount != null ? `<small class="muted">${t("grossAmount")} ${money(lang, tot.amount, c.currency)}</small>` : ""}</div>
       </div>
       ${explainBars(r)}
-      <div class="scroll"><table class="zones"><thead><tr><th>${t("zone")}</th><th>${t("invoiced")}</th><th>${t("production")}</th><th>${t("measured")}</th><th>${t("unexplained")}</th><th>${t("explained")}</th></tr></thead><tbody>
+      <div class="scroll"><table class="zones"><thead><tr><th>${t("zone")}</th><th>${t("invoiced")}</th><th>${t("production")}</th><th>${t("measured")}</th><th>${t("remainingUsage")}</th><th>${t("explained")}</th></tr></thead><tbody>
         ${r.zones.map((z) => `<tr><td>${esc(zoneName(lang, z.name))}</td><td>${number(lang, z.invoiced, 1)}</td><td>${z.production ? number(lang, z.production, 1) : "—"}</td><td>${number(lang, z.measured, 1)}</td><td>${number(lang, z.unexplained, 1)}</td><td>${pct(z.share)}</td></tr>`).join("")}
         <tr class="sum"><td>${t("total")}</td><td>${number(lang, tot.invoiced, 1)}</td><td>${tot.production ? number(lang, tot.production, 1) : "—"}</td><td>${number(lang, tot.measured, 1)}</td><td>${number(lang, tot.unexplained, 1)}</td><td>${pct(tot.share)}</td></tr>
       </tbody></table>
-      <table class="zones"><thead><tr><th>${t("meter")}</th><th>kWh</th><th>${t("share")}</th><th>${t("estimatedCost")}</th></tr></thead><tbody>
+      <table class="zones"><thead><tr><th>${t("meter")}</th><th>kWh</th><th>${t("share")}</th><th>${t("cost")} (${t("gross")})</th></tr></thead><tbody>
         ${r.meters.map((m, i) => `<tr><td><i class="dot" style="background:${METER_COLORS[i % METER_COLORS.length]}"></i> ${esc(m.name)}</td><td>${number(lang, m.kwh, 1)}</td><td>${pct(m.share)}</td><td>${money(lang, m.cost, c.currency)}</td></tr>`).join("")}
+        <tr class="sum"><td>${t("estimatedCost")}</td><td>${number(lang, tot.measured, 1)}</td><td>${pct(tot.share)}</td><td>${money(lang, tot.cost, c.currency)}</td></tr>
+        <tr><td>${t("fixedFeeTotal")}</td><td colspan="2"></td><td>${tot.fixedFees == null ? "—" : money(lang, tot.fixedFees, c.currency)}</td></tr>
+        <tr class="sum"><td>${t("remainingCost")}</td><td>${number(lang, tot.unexplained, 1)}</td><td></td><td>${tot.unexplainedCost == null ? "—" : money(lang, tot.unexplainedCost, c.currency)}</td></tr>
       </tbody></table></div>
+      ${tot.unexplainedCost == null ? `<p class="hint">${t("remainingCostHint")}</p>` : ""}
+      ${r.daily ? settlementDailyTable(r.daily) : ""}
       ${r.coverage < 0.98 ? `<p class="warn small">${icon("alert")}${t("coverage", number(lang, r.coverage * 100, 0) + " %")}</p>` : ""}`}
       ${s.note ? `<p class="muted small">${esc(s.note)}</p>` : ""}
       <div class="row between"><button data-report="${esc(s.id)}" ${r && !r.error ? "" : "disabled"}>${icon("download")}${t("generateReport")}</button></div>
@@ -1090,6 +1114,7 @@ function settlementDialog(settlement) {
       ${c.sums.length ? `<p class="row">${c.sums.map((x) => `<button type="button" class="ghost" data-sum="${esc(x.id)}">${icon("sum")}${esc(x.name)}</button>`).join("")}</p>` : ""}</fieldset>
     <fieldset><legend>kWh</legend><div class="rows zone-rows">${zoneRows(s.meters, s.from, s.zones)}</div><p class="hint measured"></p></fieldset>
     <div class="row"><label class="grow">${t("grossAmount")}<span class="inline"><input name="amount" type="number" min="0" step="0.01" value="${s.amount ?? ""}" class="num"> ${esc(cur())}</span></label>
+    <label class="grow">${t("fixedFeeTotal")} (${t("gross")})<span class="inline"><input name="fixedFees" type="number" min="0" step="0.01" value="${s.fixedFees ?? ""}" class="num"> ${esc(cur())}</span></label>
     <label class="grow">${t("note")}<input name="note" maxlength="300" value="${esc(s.note)}"></label></div>`,
     async (f) => {
       const meters = selected();
@@ -1099,6 +1124,7 @@ function settlementDialog(settlement) {
         number: f.number.value.trim(), issued: f.issued.value, from: f.from.value, to: f.to.value, kind: f.kind.value,
         zones: readZones().filter((z) => z.kwh !== "").map((z) => ({ ...z, kwh: Number(z.kwh) })),
         meters, amount: f.amount.value === "" ? null : Number(f.amount.value), note: f.note.value.trim(),
+        fixedFees: f.fixedFees.value === "" ? null : Number(f.fixedFees.value),
       };
       const next = clone(c);
       next.settlements = settlement ? next.settlements.map((x) => (x.id === settlement.id ? item : x)) : [item, ...next.settlements];
@@ -1148,6 +1174,8 @@ function settlementDialog(settlement) {
       if (result.number) form.number.value = result.number;
       form.kind.value = result.kind ?? "full";
       if (result.amount != null) form.amount.value = result.amount;
+      const fixed = result.lines.filter((l) => l.type === "fee" && (form.kind.value === "full" || l.by === form.kind.value));
+      form.fixedFees.value = fixed.length ? (fixed.reduce((sum, l) => sum + lineValues(l).gross, 0)).toFixed(2) : "";
       const tariff = tariffOfTarget(selected()[0] ?? first.id, form.from.value);
       const values = readZones().map((z) => ({ ...z, kwh: "" }));
       for (const z of result.zones) {

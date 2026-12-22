@@ -267,16 +267,17 @@ function elapsedDays(range, until, timeZone) {
 
 function dailySummary(days, meterCount, zones) {
   const complete = meterCount ? [...days.values()].filter((day) => day.completeMeters === meterCount) : [];
+  const stats = (values) => ({
+    min: round(Math.min(...values)), max: round(Math.max(...values)),
+    average: round(values.reduce((sum, value) => sum + value, 0) / complete.length),
+  });
   return {
     days: complete.length,
     possibleDays: days.size,
-    zones: complete.length ? [...zones.values()].map(({ name, color }) => {
-      const values = complete.map((day) => day.kwh.get(name) ?? 0);
-      return {
-        name, color, min: round(Math.min(...values)), max: round(Math.max(...values)),
-        average: round(values.reduce((sum, value) => sum + value, 0) / complete.length),
-      };
-    }) : [],
+    ...(complete.length && { total: stats(complete.map((day) => [...day.kwh.values()].reduce((sum, value) => sum + value, 0))) }),
+    zones: complete.length ? [...zones.values()].map(({ name, color }) => ({
+      name, color, ...stats(complete.map((day) => day.kwh.get(name) ?? 0)),
+    })) : [],
   };
 }
 
@@ -477,6 +478,32 @@ export function variableCost(totals, kind = "full") {
 
 const ratio = (a, b) => (b > 0 ? round(a / b, 4) : null);
 
+function settlementDaily(settlement, usage, zones, totals) {
+  // Count civil dates rather than 24-hour spans: the bill dates are inclusive.
+  const days = (Date.parse(settlement.to) - Date.parse(settlement.from)) / (24 * HOUR) + 1;
+  const unusedZone = usage.days > 0 ? { min: 0, average: 0, max: 0 } : null;
+  const row = ({ invoiced, unexplained }, measured) => {
+    const remainder = unexplained != null && unexplained >= 0 ? unexplained / days : null;
+    const canEstimate = measured && remainder != null && usage.days === days;
+    return {
+      measured: measured ?? null,
+      remainderAverage: remainder == null ? null : round(remainder),
+      estimated: {
+        min: canEstimate ? round(measured.min + remainder) : null,
+        average: round(invoiced / days),
+        max: canEstimate ? round(measured.max + remainder) : null,
+      },
+    };
+  };
+  return {
+    days, measuredDays: usage.days,
+    zones: zones.map((zone) => ({
+      name: zone.name, ...row(zone, usage.zones.find((entry) => entry.name === zone.name) ?? unusedZone),
+    })),
+    total: row({ ...totals, unexplained: zones.some((z) => z.unexplained < 0) ? null : totals.unexplained }, usage.total),
+  };
+}
+
 // Explains an operator bill with sub-meters. combined: analysis of all meters together,
 // parts: [{meter, analysis}] per meter for the breakdown.
 export function settle(settlement, combined, parts) {
@@ -492,6 +519,7 @@ export function settle(settlement, combined, parts) {
   });
   const sum = (key) => round(zones.reduce((a, z) => a + z[key], 0));
   const invoiced = sum("invoiced"), measured = sum("measured"), billed = sum("billed");
+  const unexplained = round(invoiced - measured);
   const meters = parts.map(({ meter, analysis }) => ({
     id: meter.id,
     name: meter.name,
@@ -502,6 +530,7 @@ export function settle(settlement, combined, parts) {
   }));
   const cost = round(meters.reduce((a, m) => a + m.cost, 0), 2);
   const amount = settlement.amount ?? null;
+  const fixedFees = settlement.fixedFees ?? null;
   const keys = combined.buckets.map((b) => b.key);
   return {
     id: settlement.id,
@@ -513,11 +542,12 @@ export function settle(settlement, combined, parts) {
     note: settlement.note,
     zones,
     meters,
+    ...(combined.dailyUsage && { daily: settlementDaily(settlement, combined.dailyUsage, zones, { invoiced, unexplained }) }),
     totals: {
       invoiced, production: sum("production"), billed, measured,
-      unexplained: round(invoiced - measured), share: ratio(measured, invoiced),
+      unexplained, share: ratio(measured, invoiced),
       amount, cost, costShare: amount == null ? null : ratio(cost, amount),
-      unexplainedCost: amount == null ? null : round(amount - cost, 2),
+      fixedFees, unexplainedCost: amount == null || fixedFees == null ? null : round(amount - cost - fixedFees, 2),
       unitPrice: amount == null ? null : ratio(amount, billed || invoiced),
     },
     bucket: combined.bucket,

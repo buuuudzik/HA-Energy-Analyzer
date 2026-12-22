@@ -1,4 +1,4 @@
-# Energy Analyzer 0.3.5
+# Energy Analyzer 0.3.6
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -25,6 +25,7 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 - **PDF invoices**: drop a PDF invoice into the invoice form. The number, period, kWh per zone (from meter readings) and all lines are filled in automatically; check them and correct anything by hand before saving. The PDF is read in memory and never stored. Reading is heuristic (tested on Tauron invoices); scanned PDFs without a text layer must be entered manually.
 - **Rate check**: each invoice line shows the matching tariff rate and highlights differences. **Update tariff** copies the invoice rates, missing charges and fees into the tariff.
 - **Settlements**: enter an operator bill issued for a period (kWh per day/night zone, optionally reduced by production) and pick the sub-meters behind it. The app shows how many kWh and what part of the estimated cost the sub-meters explain, per zone and per meter, with charts.
+- **Bill breakdown**: the card and PDF show fixed fees, the remaining gross cost, and remaining kWh per zone. Daily whole-bill extrema are estimated by adding a constant daily remainder to measured extrema when all days have complete readings.
 - **PDF reports**: **Save PDF report** creates a settlement report with charts and saves it in `/data/reports`. Saved reports open or download later exactly as generated, without recalculation; they are not part of the JSON backup.
 - **Dashboard cards**: an overview of all meters and a meter chart with view switching.
 - **Backup**: download JSON and restore by drag and drop. **Demo**: sample meters with synthetic data.
@@ -79,6 +80,7 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 - **Faktury**: kompleksowe, od sprzedawcy albo od operatora. Upuść PDF faktury w formularzu: numer, okres, kWh w strefach (z odczytów „pobór”) i wszystkie pozycje wpiszą się automatycznie do standardowego formularza; przed zapisaniem sprawdź je i popraw ręcznie. Pozycje można też przepisać ręcznie. Plik PDF jest czytany w pamięci i nie jest zapisywany. Odczyt jest heurystyczny (sprawdzony na fakturach Tauron); skany bez warstwy tekstowej trzeba wpisać ręcznie.
 - **Kontrola stawek**: przy każdej pozycji faktury widać stawkę z taryfy, a różnice są wyróżnione. **Zaktualizuj taryfę** przenosi stawki, brakujące opłaty za kWh i opłaty stałe z faktury do taryfy.
 - **Rozliczenia**: wpisujesz fakturę od operatora wystawioną za okres (kWh w strefie dziennej i nocnej, opcjonalnie pomniejszone o produkcję) i wybierasz podliczniki tego rachunku. Aplikacja pokazuje, jaką część kWh i przybliżonego kosztu uzasadniają podliczniki, w podziale na strefy i liczniki, z wykresami.
+- **Podział rachunku**: karta i PDF pokazują opłaty stałe, pozostały koszt brutto i pozostałe kWh według stref. Szacowane minima i maksima dobowe to skrajne wartości z podliczników powiększone o stałą średnią dobową reszty, jeśli wszystkie doby mają komplet odczytów.
 - **Raporty PDF**: **Zapisz raport PDF** tworzy raport rozliczenia z wykresami i zapisuje go w `/data/reports`. Zapisane raporty można później otworzyć lub pobrać dokładnie w wersji z chwili zapisu, bez ponownego generowania; nie wchodzą do kopii JSON.
 - **Stawki netto i brutto**: na karcie taryfy są widoczne obok siebie dla energii, opłat za kWh i opłat stałych. Brutto uwzględnia VAT danej taryfy. Karta pokazuje tylko dodatnie stawki; w edycji nadal są dostępne wszystkie wartości netto.
 - **Średnia stawka w strefie**: tabela analizy pokazuje stawkę za kWh netto i brutto w każdej strefie, ważoną zużyciem w wybranym okresie. Uwzględnia cenę energii i opłaty za kWh, ale nie opłaty stałe.
@@ -100,6 +102,7 @@ Die Analyse zeigt je Zone den verbrauchsgewichteten Netto- und Bruttopreis pro k
 Für Zählersummen lassen sich Verbrauch und Netto-/Bruttokosten je Unterzähler und Tarifzone aufklappen. Die Analyse zeigt zusätzlich die Kosten ohne Grundgebühren.
 Die Analyse zeigt Minimum, Mittelwert und Maximum des Tagesverbrauchs je Tarifzone. Es zählen nur ganze Tage mit vollständigen Messwerten aller ausgewählten Zähler.
 Die Analyse zeigt die Summe der Fixkosten. Diese lassen sich aus Gesamtbetrag, Mehrwertsteuer und Prognose ausklammern.
+Abrechnungen und PDFs zeigen Fixkosten, Restbetrag, verbleibende kWh je Zone und geschätzte Tageswerte.
 Beim Ändern des Abrechnungstags zeigt die Vorschau den aktuellen Zeitraum minutengenau an.
 
 ## Español
@@ -111,6 +114,7 @@ El análisis muestra el precio medio por kWh sin y con IVA, ponderado por el con
 En las sumas se puede desplegar el consumo y el coste sin y con IVA por subcontador y franja. El análisis muestra también el coste sin cargos fijos.
 El análisis muestra el consumo diario mínimo, medio y máximo por franja. Solo cuentan los días completos con todas las lecturas de los contadores seleccionados.
 El análisis muestra el subtotal de cargos fijos y permite excluirlos del total, del IVA y de la previsión.
+Las liquidaciones y los PDF muestran cargos fijos, coste restante, kWh restantes por franja y valores diarios estimados.
 Al cambiar el día de facturación, la vista previa muestra el periodo actual con precisión de un minuto.
 
 ## Français
@@ -122,6 +126,7 @@ L’analyse affiche les prix moyens par kWh HT et TTC par plage, pondérés par 
 Pour les sommes de compteurs, un détail dépliable indique la consommation et les coûts HT/TTC par sous-compteur et plage. L’analyse indique aussi le coût hors frais fixes.
 L’analyse affiche la consommation quotidienne minimale, moyenne et maximale par plage. Seuls les jours entiers avec des relevés complets pour tous les compteurs sélectionnés sont pris en compte.
 L’analyse affiche le sous-total des frais fixes et permet de les exclure du total, de la TVA et de la prévision.
+Les décomptes et PDF indiquent les frais fixes, le coût restant, les kWh restants par plage et les valeurs quotidiennes estimées.
 En modifiant le jour de facturation, l’aperçu indique la période en cours à la minute près.
 
 ## Italiano
@@ -133,6 +138,7 @@ L’analisi mostra la tariffa media netta e lorda per kWh di ogni fascia, ponder
 Per le somme si possono visualizzare consumi e costi netti e lordi per sottocontatore e fascia. L’analisi mostra anche il costo senza quote fisse.
 L’analisi mostra il consumo giornaliero minimo, medio e massimo per fascia. Contano solo i giorni interi con letture complete di tutti i contatori selezionati.
 L’analisi mostra il subtotale delle quote fisse e permette di escluderle dal totale, dall’IVA e dalla previsione.
+I conguagli e i PDF mostrano quote fisse, costo residuo, kWh residui per fascia e valori giornalieri stimati.
 Modificando il giorno di fatturazione, l’anteprima mostra il periodo corrente con precisione al minuto.
 
 ## Português
@@ -143,4 +149,5 @@ A análise mostra a tarifa média por kWh sem e com IVA, ponderada pelo consumo 
 Nas somas é possível expandir o consumo e os custos sem e com IVA por subcontador e período. A análise mostra também o custo sem taxas fixas.
 A análise mostra o consumo diário mínimo, médio e máximo por período tarifário. Só contam os dias completos com todas as leituras dos contadores selecionados.
 A análise mostra o subtotal das taxas fixas e permite excluí-las do total, do IVA e da previsão.
+Os acertos e PDF mostram taxas fixas, custo restante, kWh restantes por período e valores diários estimados.
 Ao alterar o dia de faturação, a pré-visualização mostra o período atual com precisão ao minuto.

@@ -243,11 +243,16 @@ test("settlements explain a bill with sub-meters and reports are stored as snaps
   assert.equal(result.totals.cost, 480);
   assert.equal(result.totals.costShare, 0.6857);
   assert.equal(result.buckets.length, 10);
+  assert.deepEqual(result.daily.total.estimated, { min: 50, average: 50, max: 50 });
+  assert.equal(result.daily.measuredDays, 10);
 
   const server = createApp(runtime, { local: true, home: "/nonexistent" }).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await new Promise((resolve) => server.once("listening", resolve));
   const url = "http://127.0.0.1:" + server.address().port + "/";
+  const settlements = await fetch(url + "api/settlements");
+  assert.equal(settlements.status, 200);
+  assert.deepEqual((await settlements.json())[0].daily, result.daily);
   let response = await fetch(url + "api/reports", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settlement: "s1", language: "pl" }) });
   const entry = await response.json();
   assert.match(entry.id, /^[a-f0-9]{16}$/);
@@ -256,6 +261,7 @@ test("settlements explain a bill with sub-meters and reports are stored as snaps
   await runtime.configure({ ...config, settlements: [] });
   const list = await (await fetch(url + "api/reports")).json();
   assert.equal(list[0].report.totals.measured, 480);
+  assert.deepEqual(list[0].report.daily, result.daily);
   response = await fetch(url + "api/reports/" + entry.id + ".pdf?download");
   assert.equal(response.headers.get("content-type"), "application/pdf");
   assert.match(response.headers.get("content-disposition"), /^attachment; filename="energy-analyzer-OSD_1-/);
