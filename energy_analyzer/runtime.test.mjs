@@ -241,6 +241,8 @@ test("settlements explain a bill with sub-meters and reports are stored as snaps
   assert.equal(result.zones[0].billed, 480);
   assert.deepEqual(result.meters.map((m) => [m.id, m.kwh, m.cost]), [["a", 240, 240], ["b", 240, 240]]);
   assert.equal(result.totals.cost, 480);
+  assert.equal(result.totals.fixedFees, 10);
+  assert.equal(result.totals.unexplainedCost, 210);
   assert.equal(result.totals.costShare, 0.6857);
   assert.equal(result.buckets.length, 10);
   assert.deepEqual(result.daily.total.estimated, { min: 50, average: 50, max: 50 });
@@ -261,6 +263,8 @@ test("settlements explain a bill with sub-meters and reports are stored as snaps
   await runtime.configure({ ...config, settlements: [] });
   const list = await (await fetch(url + "api/reports")).json();
   assert.equal(list[0].report.totals.measured, 480);
+  assert.equal(list[0].report.totals.fixedFees, 10);
+  assert.equal(list[0].report.totals.unexplainedCost, 210);
   assert.deepEqual(list[0].report.daily, result.daily);
   response = await fetch(url + "api/reports/" + entry.id + ".pdf?download");
   assert.equal(response.headers.get("content-type"), "application/pdf");

@@ -1114,7 +1114,7 @@ function settlementDialog(settlement) {
       ${c.sums.length ? `<p class="row">${c.sums.map((x) => `<button type="button" class="ghost" data-sum="${esc(x.id)}">${icon("sum")}${esc(x.name)}</button>`).join("")}</p>` : ""}</fieldset>
     <fieldset><legend>kWh</legend><div class="rows zone-rows">${zoneRows(s.meters, s.from, s.zones)}</div><p class="hint measured"></p></fieldset>
     <div class="row"><label class="grow">${t("grossAmount")}<span class="inline"><input name="amount" type="number" min="0" step="0.01" value="${s.amount ?? ""}" class="num"> ${esc(cur())}</span></label>
-    <label class="grow">${t("fixedFeeTotal")} (${t("gross")})<span class="inline"><input name="fixedFees" type="number" min="0" step="0.01" value="${s.fixedFees ?? ""}" class="num"> ${esc(cur())}</span></label>
+    <label class="grow">${t("fixedFeeTotal")} (${t("gross")})<span class="inline"><input name="fixedFees" type="number" min="0" step="0.01" value="${s.fixedFees ?? ""}" class="num"> ${esc(cur())}</span><small class="muted">${t("fixedFeesHint")}</small></label>
     <label class="grow">${t("note")}<input name="note" maxlength="300" value="${esc(s.note)}"></label></div>`,
     async (f) => {
       const meters = selected();
@@ -1292,7 +1292,6 @@ window.addEventListener("hashchange", () => {
   const tab = location.hash.slice(1);
   if (tab && tab !== state.tab) { state.tab = tab; render(); }
 });
-
 api("api/status").then((result) => { applyData(result); render(); }).catch((error) => {
   $("main").innerHTML = `<p class="card error">${esc(error.message)}</p>`;
 });

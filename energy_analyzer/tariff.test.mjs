@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  analyze, billingStart, compareInvoice, invoiceAmount, lineValues, easter, holidayList, isHoliday, localTime, keyOf, parts, resolveRange, tariffFor, weekStart, zoneAt, HOUR,
+  analyze, billingStart, compareInvoice, invoiceAmount, lineValues, easter, holidayList, isHoliday, localTime, keyOf, parts, resolveRange, settlementFixedFees, tariffFor, weekStart, zoneAt, HOUR,
 } from "./tariff.mjs";
 import { tariffTemplate } from "./web/templates.js";
 
@@ -108,6 +108,18 @@ test("Analysis splits energy by zone and accrues fixed fees", () => {
   assert.equal(result.buckets.length, 31);
   assert.equal(result.buckets[28].total, 23);
   assert.equal(result.forecast, undefined);
+});
+
+test("settlement fixed fees come from each selected tariff once and follow invoice kind", () => {
+  const tariff = {
+    id: "flat", validFrom: "2026-01-01", validTo: "2026-12-31", vat: 10,
+    fees: [{ name: "Operator", amount: 31, per: "month", by: "operator" }, { name: "Seller", amount: 12.5, per: "month", by: "seller" }],
+  };
+  const meters = [{ tariffs: ["flat"] }, { tariffs: ["flat"] }];
+  const start = at(2026, 3, 1), end = at(2026, 3, 11);
+  assert.equal(settlementFixedFees(meters, [tariff], start, end, TZ, "operator"), 11);
+  assert.equal(settlementFixedFees(meters, [tariff], start, end, TZ, "seller"), 4.44);
+  assert.equal(settlementFixedFees(meters, [tariff], start, end, TZ, "full"), 15.44);
 });
 
 test("Forecast extrapolates energy and includes fees for the whole period", () => {

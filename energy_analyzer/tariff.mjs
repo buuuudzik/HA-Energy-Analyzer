@@ -249,6 +249,19 @@ function feesBetween(meter, tariffs, start, end, timeZone, visit) {
   return total;
 }
 
+export function settlementFixedFees(meters, tariffs, start, end, timeZone, kind = "full") {
+  let total = 0;
+  for (let t = start; t < end; t += HOUR) {
+    const p = parts(t, timeZone), key = dateKey(p.year, p.month, p.day);
+    const active = new Map(meters.map((meter) => tariffFor(tariffs, meter.tariffs, key)).filter(Boolean).map((tariff) => [tariff.id, tariff]));
+    for (const tariff of active.values())
+      for (const fee of tariff.fees ?? [])
+        if (kind === "full" || (fee.by ?? "operator") === kind)
+          total += hourlyFee(fee, p, key, timeZone) * vatFactor(tariff);
+  }
+  return round(total, 2);
+}
+
 function elapsedDays(range, until, timeZone) {
   const days = new Map();
   const [year, month, day] = splitKey(range.from);
@@ -506,7 +519,7 @@ function settlementDaily(settlement, usage, zones, totals) {
 
 // Explains an operator bill with sub-meters. combined: analysis of all meters together,
 // parts: [{meter, analysis}] per meter for the breakdown.
-export function settle(settlement, combined, parts) {
+export function settle(settlement, combined, parts, tariffFixedFees = null) {
   const kind = settlement.kind ?? "full";
   const names = [...new Set([...settlement.zones.map((z) => z.name), ...combined.zones.filter((z) => z.kwh).map((z) => z.name)])];
   const zones = names.map((name) => {
@@ -530,7 +543,7 @@ export function settle(settlement, combined, parts) {
   }));
   const cost = round(meters.reduce((a, m) => a + m.cost, 0), 2);
   const amount = settlement.amount ?? null;
-  const fixedFees = settlement.fixedFees ?? null;
+  const fixedFees = settlement.fixedFees ?? tariffFixedFees;
   const keys = combined.buckets.map((b) => b.key);
   return {
     id: settlement.id,

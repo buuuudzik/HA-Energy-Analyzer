@@ -2,11 +2,11 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { defaults, fromBackup, validate } from "./config.mjs";
-import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, round, settle, variableCost, VIEWS } from "./tariff.mjs";
+import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, round, settle, settlementFixedFees, variableCost, VIEWS } from "./tariff.mjs";
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.6";
+export const VERSION = "0.3.7";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -169,7 +169,8 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     const run = (list, includeDailyUsage = false) => analyze({
       readings: list, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: current, includeDailyUsage,
     });
-    return settle(settlement, run(readings, true), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })));
+    const fixedFees = settlementFixedFees(meters, config.tariffs, range.start, range.end, timeZone, settlement.kind);
+    return settle(settlement, run(readings, true), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })), fixedFees);
   }
 
   async function settlements() {
@@ -394,7 +395,10 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       }, ...next.invoices];
       // A sample operator bill explained by two sub-meters; the rest stays unexplained.
       const both = await analysis({ target: "house_total", view: "billing", offset: -1 });
-      const fixedFees = 45;
+      const fixedFees = settlementFixedFees(
+        next.meters.filter((m) => ["house", "heat_pump"].includes(m.id)),
+        next.tariffs, both.start, both.end, timeZone, "operator",
+      );
       next.settlements = [{
         id: "demo-settlement",
         number: "OSD/DEMO/" + both.from.slice(0, 7),
@@ -405,7 +409,6 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         zones: both.zones.filter((z) => z.kwh).map((z, i) => ({ name: z.name, kwh: Math.round(z.kwh * 1.12), production: i ? 0 : Math.round(z.kwh * 0.2) })),
         meters: ["house", "heat_pump"],
         amount: round(variableCost(both.totals, "operator") * 1.12 + fixedFees, 2),
-        fixedFees,
         note: "Demo",
       }, ...next.settlements];
       return this.configure(next);

@@ -1,4 +1,4 @@
-# Energy Analyzer 0.3.6
+# Energy Analyzer 0.3.7
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -25,7 +25,7 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 - **PDF invoices**: drop a PDF invoice into the invoice form. The number, period, kWh per zone (from meter readings) and all lines are filled in automatically; check them and correct anything by hand before saving. The PDF is read in memory and never stored. Reading is heuristic (tested on Tauron invoices); scanned PDFs without a text layer must be entered manually.
 - **Rate check**: each invoice line shows the matching tariff rate and highlights differences. **Update tariff** copies the invoice rates, missing charges and fees into the tariff.
 - **Settlements**: enter an operator bill issued for a period (kWh per day/night zone, optionally reduced by production) and pick the sub-meters behind it. The app shows how many kWh and what part of the estimated cost the sub-meters explain, per zone and per meter, with charts.
-- **Bill breakdown**: the card and PDF show fixed fees, the remaining gross cost, and remaining kWh per zone. Daily whole-bill extrema are estimated by adding a constant daily remainder to measured extrema when all days have complete readings.
+- **Bill breakdown**: the card and PDF show fixed fees, the remaining gross cost, and remaining kWh per zone. Fixed fees come from the selected tariffs by default; an optional form value overrides them. Daily whole-bill extrema are estimated by adding a constant daily remainder to measured extrema when all days have complete readings.
 - **PDF reports**: **Save PDF report** creates a settlement report with charts and saves it in `/data/reports`. Saved reports open or download later exactly as generated, without recalculation; they are not part of the JSON backup.
 - **Dashboard cards**: an overview of all meters and a meter chart with view switching.
 - **Backup**: download JSON and restore by drag and drop. **Demo**: sample meters with synthetic data.
@@ -81,6 +81,7 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 - **Kontrola stawek**: przy każdej pozycji faktury widać stawkę z taryfy, a różnice są wyróżnione. **Zaktualizuj taryfę** przenosi stawki, brakujące opłaty za kWh i opłaty stałe z faktury do taryfy.
 - **Rozliczenia**: wpisujesz fakturę od operatora wystawioną za okres (kWh w strefie dziennej i nocnej, opcjonalnie pomniejszone o produkcję) i wybierasz podliczniki tego rachunku. Aplikacja pokazuje, jaką część kWh i przybliżonego kosztu uzasadniają podliczniki, w podziale na strefy i liczniki, z wykresami.
 - **Podział rachunku**: karta i PDF pokazują opłaty stałe, pozostały koszt brutto i pozostałe kWh według stref. Szacowane minima i maksima dobowe to skrajne wartości z podliczników powiększone o stałą średnią dobową reszty, jeśli wszystkie doby mają komplet odczytów.
+- Suma opłat stałych jest domyślnie obliczana z wybranych taryf i okresu faktury; w formularzu można ją opcjonalnie nadpisać.
 - **Raporty PDF**: **Zapisz raport PDF** tworzy raport rozliczenia z wykresami i zapisuje go w `/data/reports`. Zapisane raporty można później otworzyć lub pobrać dokładnie w wersji z chwili zapisu, bez ponownego generowania; nie wchodzą do kopii JSON.
 - **Stawki netto i brutto**: na karcie taryfy są widoczne obok siebie dla energii, opłat za kWh i opłat stałych. Brutto uwzględnia VAT danej taryfy. Karta pokazuje tylko dodatnie stawki; w edycji nadal są dostępne wszystkie wartości netto.
 - **Średnia stawka w strefie**: tabela analizy pokazuje stawkę za kWh netto i brutto w każdej strefie, ważoną zużyciem w wybranym okresie. Uwzględnia cenę energii i opłaty za kWh, ale nie opłaty stałe.

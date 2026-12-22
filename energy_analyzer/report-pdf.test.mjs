@@ -24,6 +24,7 @@ test("settle splits the bill per zone and meter", () => {
   assert.equal(r.totals.fixedFees, 12.5);
   assert.equal(r.totals.unexplainedCost, 19.5);
   assert.equal(settle({ ...settlement, fixedFees: null }, combined, []).totals.unexplainedCost, null);
+  assert.equal(settle({ ...settlement, fixedFees: null }, combined, [], 10).totals.unexplainedCost, 30);
   assert.equal(settle({ ...settlement, fixedFees: 0 }, combined, []).totals.unexplainedCost, 40);
   assert.equal(settle({ ...settlement, amount: 10 }, combined, []).totals.unexplainedCost, -2.5);
   // Operator bill: only operator per-kWh charges count.
