@@ -282,7 +282,7 @@ function dailySummary(days, meterCount, zones) {
 
 // readings: [{meter, hours: [{t, kwh}]}]. Prices are net; costs include the tariff VAT.
 // Fixed fees accrue per hour until `now`.
-export function analyze({ readings, tariffs, holidays, range, timeZone, now, includeMeterBreakdown = false, includeDailyUsage = false }) {
+export function analyze({ readings, tariffs, holidays, range, timeZone, now, includeMeterBreakdown = false, includeDailyUsage = false, includeFixedFees = true }) {
   const buckets = bucketList(range, timeZone);
   const index = new Map(buckets.map((b) => [b.key, b]));
   for (const b of buckets) Object.assign(b, { kwh: {}, total: 0, cost: 0 });
@@ -368,14 +368,16 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
       const item = fees.get(fee.name) ?? { name: fee.name, by: fee.by ?? "operator", amount: 0 };
       item.amount += amount;
       fees.set(fee.name, item);
-      by[item.by] += amount;
-      net += feeNet;
+      if (includeFixedFees) {
+        by[item.by] += amount;
+        net += feeNet;
+        const bucket = index.get(bucketKey(t, range.bucket, timeZone));
+        if (bucket) bucket.cost += amount;
+      }
       if (meterZones) {
         fixedNet += feeNet;
         fixedGross += amount;
       }
-      const bucket = index.get(bucketKey(t, range.bucket, timeZone));
-      if (bucket) bucket.cost += amount;
     });
     if (meterZones) {
       let totalKwh = 0, totalNet = 0, totalGross = 0;
@@ -394,7 +396,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
   }
   const feeTotal = [...fees.values()].reduce((a, b) => a + b.amount, 0);
   const variableCost = energyCost + chargeCost;
-  const total = variableCost + feeTotal;
+  const total = variableCost + (includeFixedFees ? feeTotal : 0);
   const result = {
     ...range,
     timeZone,
@@ -428,7 +430,8 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
   if (range.view !== "24h" && now > range.start && now < range.end) {
     // Linear projection of energy use plus fixed fees for the whole period.
     const share = (now - range.start) / (range.end - range.start);
-    const fullFees = readings.reduce((sum, { meter }) => sum + feesBetween(meter, tariffs, range.start, range.end, timeZone), 0);
+    const fullFees = includeFixedFees
+      ? readings.reduce((sum, { meter }) => sum + feesBetween(meter, tariffs, range.start, range.end, timeZone), 0) : 0;
     result.forecast = share > 0.02
       ? { kwh: round(kwh / share, 1), total: round(variableCost / share + fullFees, 2) }
       : null;

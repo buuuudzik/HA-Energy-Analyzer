@@ -35,7 +35,7 @@ const icon = (name) =>
 
 let data, lang = "en-US";
 const t = (key, ...args) => translate(lang, key, ...args);
-const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, showMeterBreakdown: false, request: 0, invoices: null, invoiceFilter: "", widgets: null, settlements: null, reports: null };
+const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, includeFixedFees: true, showMeterBreakdown: false, request: 0, invoices: null, invoiceFilter: "", widgets: null, settlements: null, reports: null };
 
 function haLanguage() {
   try {
@@ -140,7 +140,7 @@ async function fetchAnalysis() {
   try {
     const result = await api("api/analysis", {
       method: "POST",
-      body: JSON.stringify({ target: state.target, view: state.view, offset: state.offset, from: state.from, to: state.to }),
+      body: JSON.stringify({ target: state.target, view: state.view, offset: state.offset, from: state.from, to: state.to, includeFixedFees: state.includeFixedFees }),
     });
     if (id === state.request) { state.analysis = result; render(); }
   } catch (error) {
@@ -167,7 +167,13 @@ function renderAnalysis(main) {
          <strong>${a && !a.error ? esc(rangeLabel(lang, a)) : "…"}</strong>
          <button data-step="1" title="${t("next")}" aria-label="${t("next")}">${icon("right")}</button>
          ${state.offset ? `<button data-step="0" class="ghost">${t("current")}</button>` : ""}</div>`}
+    <label class="inline"><input id="include-fixed-fees" type="checkbox" ${state.includeFixedFees ? "checked" : ""}>${t("includeFixedFees")}</label>
   </section><div id="result">${!a ? `<p class="card muted">${t("loading")}</p>` : a.error ? `<p class="card error">${esc(a.error)}</p>` : analysisBody(a)}</div>`;
+  $("#include-fixed-fees", main).onchange = (e) => {
+    state.includeFixedFees = e.target.checked;
+    state.analysis = null;
+    render();
+  };
   $("#target", main).onchange = (e) => { state.target = e.target.value; state.analysis = null; render(); };
   $$("[data-view]", main).forEach((b) => (b.onclick = () => { state.view = b.dataset.view; state.offset = 0; state.analysis = null; render(); }));
   $$("[data-step]", main).forEach((b) => (b.onclick = () => {
@@ -222,6 +228,8 @@ function dailyUsageCard({ days, possibleDays, zones }) {
 
 function analysisBody(a) {
   const total = a.totals.kwh;
+  const fixedFees = state.includeFixedFees;
+  const fixedFeeLabel = `${t("fixedFeeTotal")}${fixedFees ? "" : ` (${t("excludedFromTotal")})`}`;
   const zones = a.zones.filter((z) => z.kwh > 0 || a.zones.length <= 4);
   const measured = a.measuredUntil && a.measuredUntil < a.end
     ? new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: a.timeZone }).format(new Date(a.measuredUntil)) : "";
@@ -229,11 +237,11 @@ function analysisBody(a) {
   <section class="grid summary">
     <article class="card stat"><small>${t("energy")}</small><strong>${number(lang, total, total < 100 ? 2 : 1)} <span>kWh</span></strong>${splitBar(zones, total)}
       ${measured ? `<small class="muted">${t("measuredUntil", measured)}</small>` : ""}</article>
-    <article class="card stat"><small>${t("totalCost")}</small><strong>${money(lang, a.totals.total, a.currency)}</strong>
-      <div class="usage-cost"><span>${t("costWithoutFees")}</span> <b>${money(lang, a.totals.variableCost, a.currency)}</b></div>
-      <small class="muted">${t("energyCost")} ${money(lang, a.totals.energyCost, a.currency)}${a.totals.charges ? ` · ${t("charges")} ${money(lang, a.totals.charges, a.currency)}` : ""} · ${t("fees")} ${money(lang, a.totals.fees, a.currency)}</small>
+    <article class="card stat"><small>${t(fixedFees ? "totalCost" : "costWithoutFees")}</small><strong>${money(lang, a.totals.total, a.currency)}</strong>
+      ${fixedFees ? `<div class="usage-cost"><span>${t("costWithoutFees")}</span> <b>${money(lang, a.totals.variableCost, a.currency)}</b></div>` : ""}
+      <small class="muted">${t("energyCost")} ${money(lang, a.totals.energyCost, a.currency)}${a.totals.charges ? ` · ${t("charges")} ${money(lang, a.totals.charges, a.currency)}` : ""}</small>
       ${a.totals.seller && a.totals.operator ? `<small class="muted">${t("seller")} ${money(lang, a.totals.seller, a.currency)} · ${t("operator")} ${money(lang, a.totals.operator, a.currency)}</small>` : ""}</article>
-    ${a.forecast ? `<article class="card stat forecast" title="${esc(t("forecastHint"))}"><small>${t("forecast")}</small><strong>${money(lang, a.forecast.total, a.currency)}</strong><small class="muted">≈ ${number(lang, a.forecast.kwh, 0)} kWh</small></article>` : ""}
+    ${a.forecast ? `<article class="card stat forecast" title="${esc(t(fixedFees ? "forecastHint" : "costWithoutFees"))}"><small>${t("forecast")}${fixedFees ? "" : ` · ${t("costWithoutFees")}`}</small><strong>${money(lang, a.forecast.total, a.currency)}</strong><small class="muted">≈ ${number(lang, a.forecast.kwh, 0)} kWh</small></article>` : ""}
   </section>
   <section class="card chart">${chartSvg(a, lang, { width: chartWidth(), height: chartWidth() < 500 ? 200 : 240 })}
     <div class="legend">${zones.map((z) => `<span><i style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</span>`).join("")}</div></section>
@@ -247,7 +255,8 @@ function analysisBody(a) {
       <td>${money(lang, z.cost, a.currency)}</td></tr>`).join("")}
     ${a.totals.chargeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td>${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${number(lang, f.kwh, 2)}</td><td colspan="2"></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
     ${a.totals.feeItems.filter((f) => f.amount).map((f) => `<tr class="fee"><td colspan="4">${esc(f.name)} <small class="muted">${t(f.by)}</small></td><td>${money(lang, f.amount, a.currency)}</td></tr>`).join("")}
-    <tr class="sum"><td>${t("total")}</td><td>${number(lang, total, 2)}</td><td colspan="2"></td><td>${money(lang, a.totals.total, a.currency)}</td></tr>
+    <tr class="fee fixed-fee-total"><th scope="row" colspan="4"><strong>${fixedFeeLabel}</strong></th><td><strong>${money(lang, a.totals.fees, a.currency)}</strong></td></tr>
+    <tr class="sum"><td>${t(fixedFees ? "total" : "costWithoutFees")}</td><td>${number(lang, total, 2)}</td><td colspan="2"></td><td>${money(lang, a.totals.total, a.currency)}</td></tr>
     ${a.totals.vat ? `<tr class="fee"><td colspan="4">${t("vatIncluded")}</td><td>${money(lang, a.totals.vat, a.currency)}</td></tr>` : ""}
   </tbody></table></div><p class="hint" id="average-rate-hint">${t("averageRateHint")}</p>
     ${a.meterBreakdown?.length ? meterCostBreakdown(a) : ""}</section>

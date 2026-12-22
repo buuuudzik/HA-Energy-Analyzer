@@ -197,6 +197,14 @@ test("HTTP API saves, exports and restores the configuration", async (t) => {
   assert.deepEqual(analysis.meterBreakdown.map((meter) => meter.name), ["A", "B"]);
   assert.deepEqual([analysis.dailyUsage.days, analysis.dailyUsage.possibleDays], [19, 19]);
   assert.equal(analysis.dailyUsage.zones[0].average, 48);
+  response = await send("api/analysis", "POST", { target: "ab", view: "month", includeFixedFees: false });
+  assert.equal(response.status, 200);
+  const withoutFees = await response.json();
+  assert.equal(withoutFees.totals.total, analysis.totals.variableCost);
+  assert.equal(withoutFees.totals.fees, analysis.totals.fees);
+  assert.ok(withoutFees.totals.fees > 0);
+  const widget = await runtime.widgetAnalysis({ target: "ab", view: "month", includeFixedFees: false });
+  assert.equal(widget.totals.total, analysis.totals.total);
 
   const backup = await (await fetch(url + "api/backup")).json();
   assert.equal(backup.app, "energy_analyzer");

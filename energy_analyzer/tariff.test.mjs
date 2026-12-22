@@ -218,6 +218,29 @@ test("Cost without fixed fees is rounded after adding energy and per-kWh charges
   assert.equal(totals.total, 1.01);
 });
 
+test("Excluding fixed fees keeps their subtotal but removes them from costs, VAT and forecast", () => {
+  const tariff = {
+    id: "flat", vat: 25, zones: [{ id: "all", name: "All", price: 1 }], rules: [],
+    charges: [{ name: "Distribution", price: 1, by: "operator" }],
+    fees: [{ name: "Fixed", amount: 24, per: "day", by: "operator" }],
+  };
+  const now = at(2026, 3, 20, 12);
+  const range = resolveRange({ view: "today" }, now, TZ);
+  const hours = Array.from({ length: 12 }, (_, i) => ({ t: range.start + i * HOUR, kwh: 1 }));
+  const options = { readings: [{ meter: {}, hours }], tariffs: [tariff], holidays: {}, range, timeZone: TZ, now };
+  const full = analyze(options);
+  const usage = analyze({ ...options, includeFixedFees: false });
+  assert.equal(full.totals.total, 45);
+  assert.equal(usage.totals.total, 30);
+  assert.equal(usage.totals.fees, 15);
+  assert.deepEqual(usage.totals.feeItems, full.totals.feeItems);
+  assert.equal(usage.totals.vat, 6);
+  assert.equal(usage.totals.operator, 15);
+  assert.deepEqual(usage.buckets.slice(0, 12).map((b) => b.cost), Array(12).fill(2.5));
+  assert.deepEqual(usage.forecast, { kwh: 24, total: 60 });
+  assert.deepEqual(usage.zones, full.zones);
+});
+
 test("Daily zone min, average and max include zero-use days and exclude gaps from any meter", () => {
   const tariff = tariffTemplate("G12w", "en");
   const now = at(2026, 3, 10, 12);

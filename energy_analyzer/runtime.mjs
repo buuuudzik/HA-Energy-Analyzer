@@ -6,7 +6,7 @@ import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, h
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.4";
+export const VERSION = "0.3.5";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -145,6 +145,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now(),
       includeMeterBreakdown: forPanel && t.kind === "sum",
       includeDailyUsage: forPanel,
+      includeFixedFees: !forPanel || request.includeFixedFees !== false,
     });
     return {
       ...result,
