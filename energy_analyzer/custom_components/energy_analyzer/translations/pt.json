@@ -1,0 +1,15 @@
+{
+  "title": "Energy Analyzer",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Analyzer",
+        "description": "Ligue os cartões do painel à aplicação local Energy Analyzer."
+      }
+    },
+    "abort": {
+      "already_configured": "O Energy Analyzer já está configurado.",
+      "single_instance_allowed": "O Energy Analyzer já está configurado."
+    }
+  }
+}

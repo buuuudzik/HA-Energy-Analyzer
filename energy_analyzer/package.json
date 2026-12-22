@@ -1,0 +1,11 @@
+{
+  "name": "energy-analyzer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test",
+    "dev": "ENERGY_ANALYZER_DEV=1 ENERGY_ANALYZER_DATA=../.dev-data/energy-analyzer.json node server.mjs"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "domain": "energy_analyzer",
+  "config_flow": true,
+  "single_config_entry": true,
+  "name": "Energy Analyzer",
+  "version": "0.1.0",
+  "documentation": "https://github.com/buuuudzik/HA-Energy-Analyzer",
+  "issue_tracker": "https://github.com/buuuudzik/HA-Energy-Analyzer/issues",
+  "dependencies": ["websocket_api", "recorder"],
+  "iot_class": "local_polling",
+  "codeowners": []
+}

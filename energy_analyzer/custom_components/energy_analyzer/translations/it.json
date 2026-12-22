@@ -1,0 +1,15 @@
+{
+  "title": "Energy Analyzer",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Analyzer",
+        "description": "Collega le schede della dashboard all’app locale Energy Analyzer."
+      }
+    },
+    "abort": {
+      "already_configured": "Energy Analyzer è già configurato.",
+      "single_instance_allowed": "Energy Analyzer è già configurato."
+    }
+  }
+}

@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  analyze, billingStart, compareInvoice, easter, holidayList, isHoliday, localTime, keyOf, parts, resolveRange, tariffFor, weekStart, zoneAt, HOUR,
+} from "./tariff.mjs";
+import { tariffTemplate } from "./web/templates.js";
+
+const TZ = "Europe/Warsaw";
+const at = (y, m, d, h = 0) => localTime(y, m, d, h, TZ);
+const zone = (tariff, ms, holiday = false) => zoneAt(tariff, parts(ms, TZ), holiday).id;
+
+test("Easter and Polish public holidays", () => {
+  assert.deepEqual(easter(2026), [4, 5]);
+  assert.deepEqual(easter(2025), [4, 20]);
+  const list = holidayList(2026, { country: "PL" });
+  for (const day of ["2026-01-01", "2026-01-06", "2026-04-06", "2026-05-03", "2026-06-04", "2026-11-11", "2026-12-24", "2026-12-26"])
+    assert.ok(list.includes(day), day);
+  assert.equal(list.length, 14);
+  assert.ok(!holidayList(2024, { country: "PL" }).includes("2024-12-24"));
+  assert.ok(isHoliday("2026-08-20", { country: "none", custom: ["2026-08-20"] }));
+  assert.ok(!isHoliday("2026-11-11", { country: "none", custom: [] }));
+});
+
+test("G12 night zone wraps midnight and covers the afternoon", () => {
+  const g12 = tariffTemplate("G12", "en");
+  assert.equal(zone(g12, at(2026, 3, 10, 23)), "night");
+  assert.equal(zone(g12, at(2026, 3, 10, 3)), "night");
+  assert.equal(zone(g12, at(2026, 3, 10, 6)), "day");
+  assert.equal(zone(g12, at(2026, 3, 10, 13)), "night");
+  assert.equal(zone(g12, at(2026, 3, 10, 15)), "day");
+  // G12 does not treat weekends as off-peak.
+  assert.equal(zone(g12, at(2026, 3, 14, 12)), "day");
+});
+
+test("G12w uses the night zone on weekends and holidays", () => {
+  const g12w = tariffTemplate("G12w", "en");
+  assert.equal(zone(g12w, at(2026, 3, 14, 12)), "night");
+  assert.equal(zone(g12w, at(2026, 3, 10, 12)), "day");
+  assert.equal(zone(g12w, at(2026, 11, 11, 12), true), "night");
+});
+
+test("Month-limited rules and the default zone", () => {
+  const tariff = {
+    zones: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+    defaultZone: "a",
+    rules: [{ zone: "b", days: [1, 2, 3, 4, 5], from: 10, to: 12, months: [6, 7] }],
+  };
+  assert.equal(zone(tariff, at(2026, 6, 1, 10)), "b");
+  assert.equal(zone(tariff, at(2026, 5, 4, 10)), "a");
+  assert.equal(zone(tariff, at(2026, 6, 1, 12)), "a");
+});
+
+test("The tariff valid on a date wins and later starts take precedence", () => {
+  const tariffs = [
+    { id: "old", validFrom: "2025-01-01", validTo: "2025-12-31" },
+    { id: "new", validFrom: "2026-01-01", validTo: "" },
+    { id: "promo", validFrom: "2026-06-01", validTo: "2026-06-30" },
+  ];
+  assert.equal(tariffFor(tariffs, [], "2025-07-01").id, "old");
+  assert.equal(tariffFor(tariffs, [], "2026-03-01").id, "new");
+  assert.equal(tariffFor(tariffs, [], "2026-06-15").id, "promo");
+  assert.equal(tariffFor(tariffs, ["old"], "2026-03-01"), undefined);
+});
+
+test("Billing periods start on the configured day", () => {
+  assert.equal(billingStart("2026-03-20", 15), "2026-03-15");
+  assert.equal(billingStart("2026-03-10", 15), "2026-02-15");
+  assert.equal(billingStart("2026-01-10", 15), "2025-12-15");
+  assert.equal(billingStart("2026-03-10", 15, 1), "2026-03-15");
+  assert.equal(weekStart("2026-03-15"), "2026-03-09");
+  const range = resolveRange({ view: "billing", billingDay: 15 }, at(2026, 3, 10, 12), TZ);
+  assert.deepEqual([range.from, range.to, range.bucket], ["2026-02-15", "2026-03-14", "day"]);
+  const previous = resolveRange({ view: "billing", billingDay: 15, offset: -1 }, at(2026, 3, 10, 12), TZ);
+  assert.deepEqual([previous.from, previous.to], ["2026-01-15", "2026-02-14"]);
+});
+
+test("Ranges handle DST days and custom limits", () => {
+  const day = resolveRange({ view: "today" }, at(2026, 3, 29, 12), TZ);
+  assert.equal((day.end - day.start) / HOUR, 23);
+  const autumn = resolveRange({ view: "today" }, at(2026, 10, 25, 12), TZ);
+  assert.equal((autumn.end - autumn.start) / HOUR, 25);
+  assert.equal(resolveRange({ view: "custom", from: "2026-01-01", to: "2026-01-02" }, Date.now(), TZ).bucket, "hour");
+  assert.equal(resolveRange({ view: "custom", from: "2026-01-01", to: "2026-03-01" }, Date.now(), TZ).bucket, "day");
+  assert.equal(resolveRange({ view: "custom", from: "2025-01-01", to: "2026-03-01" }, Date.now(), TZ).bucket, "month");
+  assert.throws(() => resolveRange({ view: "custom", from: "2026-02-01", to: "2026-01-01" }, Date.now(), TZ));
+  assert.throws(() => resolveRange({ view: "custom", from: "2020-01-01", to: "2026-01-01" }, Date.now(), TZ));
+  const year = resolveRange({ view: "year" }, at(2026, 5, 5), TZ);
+  assert.deepEqual([year.from, year.to, year.bucket], ["2026-01-01", "2026-12-31", "month"]);
+  assert.equal(keyOf(year.end, TZ), "2027-01-01");
+});
+
+test("Analysis splits energy by zone and accrues fixed fees", () => {
+  const tariff = { ...tariffTemplate("G12", "en", { validFrom: "2026-01-01", validTo: "2026-12-31", id: "g12" }), fees: [{ name: "Fee", amount: 31, per: "month" }] };
+  tariff.zones.find((z) => z.id === "day").price = 1;
+  tariff.zones.find((z) => z.id === "night").price = 0.5;
+  const range = resolveRange({ view: "month" }, at(2026, 3, 20), TZ);
+  const hours = [];
+  for (let t = range.start; t < range.end; t += HOUR) hours.push({ t, kwh: 1 });
+  const result = analyze({ readings: [{ meter: { tariffs: [] }, hours }], tariffs: [tariff], holidays: { country: "PL" }, range, timeZone: TZ, now: range.end + HOUR });
+  const day = result.zones.find((z) => z.name === tariff.zones.find((x) => x.id === "day").name);
+  const night = result.zones.find((z) => z.name === tariff.zones.find((x) => x.id === "night").name);
+  // March 2026 has 743 hours (DST); night is 22–6 and 13–15, i.e. 10 h a day.
+  assert.equal(result.totals.kwh, 743);
+  assert.equal(night.kwh, 309);
+  assert.equal(day.kwh, 434);
+  assert.equal(result.totals.energyCost, 434 + 309 * 0.5);
+  assert.equal(result.totals.fees, 31);
+  assert.equal(result.buckets.length, 31);
+  assert.equal(result.buckets[28].total, 23);
+  assert.equal(result.forecast, undefined);
+});
+
+test("Forecast extrapolates energy and includes fees for the whole period", () => {
+  const tariff = { id: "flat", zones: [{ id: "all", name: "All", color: "#000000", price: 1 }], rules: [], defaultZone: "all", fees: [{ name: "Fee", amount: 30, per: "month" }] };
+  const range = resolveRange({ view: "month" }, at(2026, 4, 16), TZ);
+  const now = at(2026, 4, 16);
+  const hours = [];
+  for (let t = range.start; t < now; t += HOUR) hours.push({ t, kwh: 0.5 });
+  const result = analyze({ readings: [{ meter: { tariffs: [] }, hours }], tariffs: [tariff], holidays: {}, range, timeZone: TZ, now });
+  assert.equal(result.totals.kwh, 180);
+  assert.equal(result.totals.fees, 15);
+  assert.deepEqual(result.forecast, { kwh: 360, total: 390 });
+  const rolling = analyze({ readings: [], tariffs: [tariff], holidays: {}, range: resolveRange({ view: "24h" }, now, TZ), timeZone: TZ, now });
+  assert.equal(rolling.forecast, undefined);
+});
+
+test("Invoices are compared with measured values per zone", () => {
+  const analysis = {
+    start: 0, end: 100, measuredUntil: 50,
+    zones: [{ name: "Day", kwh: 100 }, { name: "Night", kwh: 50 }],
+    totals: { kwh: 150, total: 120 },
+  };
+  const result = compareInvoice({ id: "x", zones: { Day: 98, Night: 50 }, amount: 125 }, analysis);
+  assert.deepEqual(result.zones.map((z) => z.difference), [2, 0]);
+  assert.equal(result.kwhDifference, 2);
+  assert.equal(result.amountDifference, -5);
+  assert.equal(result.coverage, 0.5);
+});

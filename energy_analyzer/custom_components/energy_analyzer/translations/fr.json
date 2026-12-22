@@ -1,0 +1,15 @@
+{
+  "title": "Energy Analyzer",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Analyzer",
+        "description": "Relier les cartes du tableau de bord à l’application locale Energy Analyzer."
+      }
+    },
+    "abort": {
+      "already_configured": "Energy Analyzer est déjà configuré.",
+      "single_instance_allowed": "Energy Analyzer est déjà configuré."
+    }
+  }
+}

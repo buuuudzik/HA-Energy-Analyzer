@@ -1,0 +1,16 @@
+name: Energy Analyzer
+url: https://github.com/buuuudzik/HA-Energy-Analyzer
+version: "0.1.0"
+slug: energy_analyzer
+description: Analyze energy meters with time-of-use tariffs, billing periods and invoices
+arch: [amd64, aarch64]
+init: false
+homeassistant_api: true
+ingress: true
+ingress_port: 8099
+panel_title: Energy Analyzer
+panel_icon: mdi:chart-bar-stacked
+panel_admin: true
+map:
+  - type: homeassistant_config
+    read_only: false

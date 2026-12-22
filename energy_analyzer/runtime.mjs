@@ -1,0 +1,310 @@
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { defaults, fromBackup, validate } from "./config.mjs";
+import { analyze, compareInvoice, HOUR, holidayList, keyOf, parts, resolveRange, VIEWS } from "./tariff.mjs";
+import { demoConfig } from "./web/templates.js";
+
+export const VERSION = "0.1.0";
+const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
+const DEMO = [
+  ["demo.house_energy", "Demo · House"],
+  ["demo.heat_pump_energy", "Demo · Heat pump"],
+  ["demo.garage_energy", "Demo · Garage"],
+];
+
+function hash(text) {
+  let h = 2166136261;
+  for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+const noise = (t, seed) => {
+  const x = Math.sin((t / HOUR) * 12.9898 + seed) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+// Deterministic synthetic hourly readings for the demo meters.
+export function demoSeries(entity, start, end, timeZone) {
+  const seed = hash(entity) % 1000;
+  const hours = [];
+  for (let t = Math.floor(start / HOUR) * HOUR; t < end; t += HOUR) {
+    const { hour, month, weekday } = parts(t, timeZone);
+    const winter = [11, 12, 1, 2, 3].includes(month) ? 1.7 : [4, 10].includes(month) ? 1 : 0.35;
+    const r = noise(t, seed);
+    let kwh;
+    if (entity.includes("heat_pump"))
+      kwh = winter * (hour >= 22 || hour < 6 ? 1.3 : hour >= 13 && hour < 15 ? 1.1 : 0.35) * (0.75 + r * 0.5);
+    else if (entity.includes("garage"))
+      kwh = hour >= 23 || hour < 4 ? (noise(Math.floor(t / 86400000), seed) > 0.55 ? 3.4 : 0.05) : 0.04 + r * 0.04;
+    else {
+      const evening = hour >= 17 && hour < 22 ? 0.85 : 0, morning = hour >= 6 && hour < 8 ? 0.45 : 0;
+      kwh = (0.18 + evening + morning + (weekday >= 6 && hour >= 10 && hour < 16 ? 0.4 : 0)) * (0.7 + r * 0.6);
+    }
+    const share = Math.min(1, (end - t) / HOUR);
+    hours.push({ t, kwh: Math.round(kwh * share * 1000) / 1000 });
+  }
+  return hours;
+}
+
+const stamp = (value) => (typeof value === "number" ? (value < 1e11 ? value * 1000 : value) : Date.parse(value));
+
+export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixedZone, write = writeFile, move = rename, read = readFile }) {
+  let config = defaults();
+  let connected = false, problem = "", disconnect, haVersion = "";
+  let timeZone = fixedZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let queue = Promise.resolve();
+  const cache = new Map();
+  let entityCache = { at: 0, list: [] };
+
+  function enqueue(task) {
+    const done = queue.then(task);
+    queue = done.catch((e) => console.error(e.message));
+    return done;
+  }
+  async function persist(c = config) {
+    await write(file + ".tmp", JSON.stringify({ version: VERSION, config: c }), { mode: 0o600 });
+    await move(file + ".tmp", file);
+  }
+
+  async function statistics(entity, start, end, period) {
+    const result = await ha.call("recorder/statistics_during_period", {
+      start_time: new Date(start).toISOString(),
+      end_time: new Date(end).toISOString(),
+      statistic_ids: [entity],
+      period,
+      types: ["change"],
+      units: { energy: "kWh" },
+    });
+    return (result?.[entity] ?? [])
+      .map((row) => ({ t: stamp(row.start), kwh: Number(row.change) }))
+      .filter((row) => Number.isFinite(row.t) && Number.isFinite(row.kwh));
+  }
+
+  async function fetchSeries(entity, start, end) {
+    const current = now();
+    if (entity.startsWith("demo.")) return demoSeries(entity, start, Math.min(end, current), timeZone);
+    if (start >= current) return [];
+    const hours = new Map();
+    for (const row of await statistics(entity, start, end, "hour")) hours.set(row.t, row.kwh);
+    // The last hour is compiled only after it ends, so 5-minute statistics fill the gap.
+    if (end > current - 3 * HOUR) {
+      const tail = Math.max(start, Math.max(...hours.keys(), 0) + HOUR);
+      const until = Math.min(end, current);
+      if (tail < until)
+        for (const row of await statistics(entity, tail, until, "5minute")) {
+          const t = Math.floor(row.t / HOUR) * HOUR;
+          if (t >= tail - HOUR) hours.set(t, (hours.get(t) ?? 0) + row.kwh);
+        }
+    }
+    return [...hours].map(([t, kwh]) => ({ t, kwh })).sort((a, b) => a.t - b.t);
+  }
+
+  function series(entity, start, end) {
+    const key = entity + "|" + start + "|" + end;
+    const hit = cache.get(key);
+    const ttl = end < now() - 2 * HOUR ? 3600000 : 60000;
+    if (hit && now() - hit.at < ttl) return hit.promise;
+    const promise = fetchSeries(entity, start, end);
+    if (cache.size > 300) cache.delete(cache.keys().next().value);
+    cache.set(key, { at: now(), promise });
+    promise.catch(() => cache.delete(key));
+    return promise;
+  }
+
+  function target(id) {
+    const meter = config.meters.find((m) => m.id === id);
+    if (meter) return { id, name: meter.name, kind: "meter", billingDay: meter.billingDay, meters: [meter] };
+    const sum = config.sums.find((s) => s.id === id);
+    if (sum)
+      return { id, name: sum.name, kind: "sum", billingDay: sum.billingDay, meters: sum.meters.map((m) => config.meters.find((x) => x.id === m)).filter(Boolean) };
+    throw new Error("Unknown meter.");
+  }
+
+  async function analysis(request = {}) {
+    const t = target(request.target);
+    const view = VIEWS.includes(request.view) ? request.view : "billing";
+    const offset = Number.isInteger(request.offset) && Math.abs(request.offset) <= 600 ? request.offset : 0;
+    const range = resolveRange({ view, offset, from: request.from, to: request.to, billingDay: t.billingDay }, now(), timeZone);
+    if (!connected && t.meters.some((m) => !m.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
+    const readings = await Promise.all(t.meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
+    const result = analyze({ readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now() });
+    return {
+      ...result,
+      target: { id: t.id, name: t.name, kind: t.kind, billingDay: t.billingDay, meters: t.meters.map((m) => m.name) },
+      currency: config.currency,
+      missing: range.start < now() ? t.meters.filter((_, i) => !readings[i].hours.length).map((m) => m.name) : [],
+      invoices: config.invoices
+        .filter((v) => v.target === t.id && v.from <= result.to && v.to >= result.from)
+        .map(({ id, number, from, to, amount, zones }) => ({ id, number, from, to, amount, kwh: Object.values(zones).reduce((a, b) => a + b, 0) })),
+      entities: t.meters.map((m) => m.entity),
+    };
+  }
+
+  async function invoices() {
+    const rows = [];
+    for (const invoice of config.invoices) {
+      try {
+        const result = await analysis({ target: invoice.target, view: "custom", from: invoice.from, to: invoice.to });
+        rows.push(compareInvoice(invoice, result));
+      } catch (error) {
+        rows.push({ id: invoice.id, error: error.message });
+      }
+    }
+    return rows;
+  }
+
+  async function energyEntities() {
+    const demo = DEMO.map(([id, name]) => ({ id, name, unit: "kWh", demo: true }));
+    if (!connected) return demo;
+    if (now() - entityCache.at > 30000) {
+      try {
+        const states = await ha.call("get_states");
+        entityCache = {
+          at: now(),
+          list: states
+            .filter((s) => s.entity_id.startsWith("sensor.") &&
+              (s.attributes?.device_class === "energy" || ENERGY_UNITS.includes(s.attributes?.unit_of_measurement)))
+            .map((s) => ({
+              id: s.entity_id,
+              name: s.attributes.friendly_name ?? s.entity_id,
+              unit: s.attributes.unit_of_measurement ?? "",
+              statistics: ["total", "total_increasing"].includes(s.attributes.state_class),
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        };
+      } catch (error) {
+        problem = error.message;
+      }
+    }
+    return [...entityCache.list, ...demo];
+  }
+
+  async function overview() {
+    const targets = [];
+    for (const item of [...config.meters, ...config.sums]) {
+      try {
+        const [period, today] = await Promise.all([
+          analysis({ target: item.id, view: "billing" }),
+          analysis({ target: item.id, view: "today" }),
+        ]);
+        targets.push({
+          id: item.id,
+          name: item.name,
+          kind: period.target.kind,
+          from: period.from,
+          to: period.to,
+          kwh: period.totals.kwh,
+          total: period.totals.total,
+          forecast: period.forecast ?? null,
+          zones: period.zones.filter((z) => z.kwh > 0 || z.name).map(({ name, color, kwh, cost }) => ({ name, color, kwh, cost })),
+          today: today.totals.kwh,
+          todayZones: today.zones.map(({ name, color, kwh }) => ({ name, color, kwh })),
+          entities: period.entities,
+        });
+      } catch (error) {
+        targets.push({ id: item.id, name: item.name, error: error.message, entities: target(item.id).meters.map((m) => m.entity) });
+      }
+    }
+    return targets;
+  }
+
+  return {
+    async start() {
+      try {
+        const saved = JSON.parse(await read(file, "utf8"));
+        config = fromBackup(saved.config ?? saved);
+      } catch (error) {
+        if (error.code !== "ENOENT") console.error("Configuration:", error.message);
+      }
+      disconnect = ha.connect({
+        ready(info) {
+          connected = true;
+          problem = "";
+          haVersion = info?.version ?? "";
+          if (!fixedZone && info?.time_zone) timeZone = info.time_zone;
+          cache.clear();
+          entityCache.at = 0;
+        },
+        connection(ok, message) {
+          connected = ok;
+          problem = message ?? "";
+        },
+      });
+    },
+    async panel() {
+      const year = Number(keyOf(now(), timeZone).slice(0, 4));
+      return {
+        version: VERSION,
+        config,
+        connected,
+        problem,
+        haVersion,
+        timeZone,
+        today: keyOf(now(), timeZone),
+        entities: await energyEntities(),
+        holidays: { [year]: holidayList(year, config.holidays), [year + 1]: holidayList(year + 1, config.holidays) },
+      };
+    },
+    analysis: async (request) => {
+      const { entities, ...result } = await analysis(request);
+      return result;
+    },
+    invoices,
+    configure(input) {
+      const next = validate(input);
+      return enqueue(async () => {
+        await persist(next);
+        config = next;
+        return config;
+      });
+    },
+    restore(data) {
+      return this.configure(fromBackup(data));
+    },
+    backup: () => ({ app: "energy_analyzer", version: VERSION, exported: new Date(now()).toISOString(), config }),
+    async loadDemo({ language = "en" } = {}) {
+      const year = Number(keyOf(now(), timeZone).slice(0, 4));
+      const demo = demoConfig(language, year);
+      const ids = new Set([...demo.meters, ...demo.sums].map((x) => x.id));
+      const tariffIds = new Set(demo.tariffs.map((t) => t.id));
+      const next = validate({
+        ...config,
+        tariffs: [...config.tariffs.filter((t) => !tariffIds.has(t.id)), ...demo.tariffs],
+        meters: [...config.meters.filter((m) => !ids.has(m.id)), ...demo.meters],
+        sums: [...config.sums.filter((s) => !ids.has(s.id)), ...demo.sums],
+        invoices: config.invoices.filter((v) => !ids.has(v.target)),
+      });
+      await enqueue(async () => { config = next; });
+      // A sample invoice for the previous billing period with slightly different readings.
+      const last = await analysis({ target: "house", view: "billing", offset: -1 });
+      next.invoices = [{
+        id: "demo-invoice",
+        target: "house",
+        number: "FV/DEMO/" + last.from.slice(0, 7),
+        from: last.from,
+        to: last.to,
+        zones: Object.fromEntries(last.zones.filter((z) => z.name).map((z, i) => [z.name, Math.round(z.kwh * (i ? 0.99 : 1.015))])),
+        amount: Math.round(last.totals.total * 1.012 * 100) / 100,
+        note: "Demo",
+      }, ...next.invoices];
+      return this.configure(next);
+    },
+    async widgetView() {
+      return { connected, widgetsAdminOnly: config.widgetsAdminOnly, currency: config.currency, targets: await overview() };
+    },
+    async widgetAnalysis(request) {
+      const result = await analysis(request);
+      return { ...result, widgetsAdminOnly: config.widgetsAdminOnly };
+    },
+    async loaded() {
+      try {
+        return (await ha.call("energy_analyzer/status")).version === VERSION;
+      } catch {
+        return false;
+      }
+    },
+    config: () => config,
+    async stop() {
+      disconnect?.();
+      await queue;
+    },
+  };
+}

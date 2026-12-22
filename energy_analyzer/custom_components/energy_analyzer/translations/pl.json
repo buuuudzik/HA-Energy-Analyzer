@@ -1,0 +1,15 @@
+{
+  "title": "Energy Analyzer",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Analyzer",
+        "description": "Połącz karty dashboardu z lokalną aplikacją Energy Analyzer."
+      }
+    },
+    "abort": {
+      "already_configured": "Energy Analyzer jest już skonfigurowany.",
+      "single_instance_allowed": "Energy Analyzer jest już skonfigurowany."
+    }
+  }
+}

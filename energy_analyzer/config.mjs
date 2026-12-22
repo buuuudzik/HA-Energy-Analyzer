@@ -1,0 +1,156 @@
+export const CURRENT = 1;
+const ID = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ENTITY = /^[a-z_]+\.[a-z0-9_]+$/;
+const COLOR = /^#[0-9a-f]{6}$/i;
+
+export const defaults = () => ({
+  version: CURRENT,
+  language: "auto",
+  currency: "PLN",
+  widgetsAdminOnly: false,
+  holidays: { country: "PL", custom: [] },
+  tariffs: [],
+  meters: [],
+  sums: [],
+  invoices: [],
+});
+
+const fail = (message) => { throw new Error(message); };
+const text = (value, field, max = 60) => {
+  const result = String(value ?? "").trim();
+  if (!result) fail(field + " is required.");
+  if (result.length > max) fail(field + " is too long.");
+  return result;
+};
+const id = (value, field) => (ID.test(value ?? "") ? value : fail(field + " has an invalid identifier."));
+const number = (value, field, min, max) => {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value.replace(",", ".")) : value;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < min || n > max) fail(field + ` must be between ${min} and ${max}.`);
+  return n;
+};
+const integer = (value, field, min, max) => {
+  const n = number(value, field, min, max);
+  return Number.isInteger(n) ? n : fail(field + " must be a whole number.");
+};
+const date = (value, field, optional = true) => {
+  if (optional && (value == null || value === "")) return "";
+  return DATE.test(value ?? "") && !Number.isNaN(Date.parse(value)) ? value : fail(field + " must be a date (YYYY-MM-DD).");
+};
+const list = (value, field, max) => {
+  if (value == null) return [];
+  if (!Array.isArray(value)) fail(field + " must be a list.");
+  if (value.length > max) fail(field + ` allows at most ${max} items.`);
+  return value;
+};
+const unique = (items, key, field) => {
+  const seen = new Set();
+  for (const item of items) {
+    const value = String(item[key]).toLowerCase();
+    if (seen.has(value)) fail(field + " must be unique: " + item[key]);
+    seen.add(value);
+  }
+  return items;
+};
+const subset = (value, allowed, field) => {
+  const items = [...new Set(list(value, field, allowed.length).map(Number))].sort((a, b) => a - b);
+  if (items.some((x) => !allowed.includes(x))) fail(field + " contains an invalid value.");
+  return items;
+};
+
+function tariff(t, index) {
+  const label = "Tariff " + (index + 1);
+  const zones = unique(list(t.zones, label + " zones", 8).map((z, i) => ({
+    id: id(z.id, label + " zone " + (i + 1)),
+    name: text(z.name, label + " zone name", 40),
+    color: COLOR.test(z.color ?? "") ? z.color : "#f2a516",
+    price: number(z.price ?? 0, label + " zone price", 0, 1000),
+  })), "id", label + " zone identifiers");
+  unique(zones, "name", label + " zone names");
+  if (!zones.length) fail(label + " needs at least one zone.");
+  const ids = zones.map((z) => z.id);
+  const rules = list(t.rules, label + " rules", 48).map((r) => {
+    const rule = {
+      zone: ids.includes(r.zone) ? r.zone : fail(label + " rule uses an unknown zone."),
+      days: subset(r.days, [1, 2, 3, 4, 5, 6, 7, 8], label + " rule days"),
+      from: integer(r.from, label + " rule start hour", 0, 23),
+      to: integer(r.to, label + " rule end hour", 1, 24),
+      months: subset(r.months, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], label + " rule months"),
+    };
+    if (!rule.days.length) fail(label + " rule needs at least one day.");
+    return rule;
+  });
+  const validFrom = date(t.validFrom, label + " start"), validTo = date(t.validTo, label + " end");
+  if (validFrom && validTo && validTo < validFrom) fail(label + " ends before it starts.");
+  return {
+    id: id(t.id, label),
+    name: text(t.name, label + " name"),
+    validFrom,
+    validTo,
+    zones,
+    rules,
+    defaultZone: ids.includes(t.defaultZone) ? t.defaultZone : ids[0],
+    fees: list(t.fees, label + " fees", 20).map((f) => ({
+      name: text(f.name, label + " fee name"),
+      amount: number(f.amount ?? 0, label + " fee amount", 0, 1e6),
+      per: ["month", "day", "year"].includes(f.per) ? f.per : fail(label + " fee period is invalid."),
+    })),
+  };
+}
+
+export function validate(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) fail("Configuration must be an object.");
+  const base = defaults();
+  const holidays = input.holidays ?? base.holidays;
+  const config = {
+    version: CURRENT,
+    language: ["auto", "en-US", "pl-PL", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-PT"].includes(input.language) ? input.language : "auto",
+    currency: /^[A-Za-z]{3}$/.test(input.currency ?? "") ? input.currency.toUpperCase() : base.currency,
+    widgetsAdminOnly: input.widgetsAdminOnly === true,
+    holidays: {
+      country: ["PL", "none"].includes(holidays.country) ? holidays.country : "none",
+      custom: [...new Set(list(holidays.custom, "Holidays", 400).map((d) => date(d, "Holiday", false)))].sort(),
+    },
+  };
+  config.tariffs = unique(list(input.tariffs, "Tariffs", 100).map(tariff), "id", "Tariff identifiers");
+  const tariffIds = new Set(config.tariffs.map((t) => t.id));
+  config.meters = list(input.meters, "Meters", 50).map((m, i) => ({
+    id: id(m.id, "Meter " + (i + 1)),
+    name: text(m.name, "Meter name"),
+    entity: ENTITY.test(m.entity ?? "") ? m.entity : fail("Meter " + (m.name ?? i + 1) + " needs an energy entity."),
+    billingDay: integer(m.billingDay ?? 1, "Billing day", 1, 28),
+    tariffs: list(m.tariffs, "Meter tariffs", 100).filter((t) => tariffIds.has(t)),
+  }));
+  const meterIds = new Set(config.meters.map((m) => m.id));
+  config.sums = list(input.sums, "Sums", 50).map((s, i) => {
+    const meters = [...new Set(list(s.meters, "Sum meters", 50))].filter((m) => meterIds.has(m));
+    if (!meters.length) fail("Sum " + (s.name ?? i + 1) + " needs at least one meter.");
+    return { id: id(s.id, "Sum " + (i + 1)), name: text(s.name, "Sum name"), meters, billingDay: integer(s.billingDay ?? 1, "Billing day", 1, 28) };
+  });
+  unique([...config.meters, ...config.sums], "id", "Meter and sum identifiers");
+  const targets = new Set([...meterIds, ...config.sums.map((s) => s.id)]);
+  config.invoices = unique(list(input.invoices, "Invoices", 2000).map((v, i) => {
+    const label = "Invoice " + (i + 1);
+    const from = date(v.from, label + " start", false), to = date(v.to, label + " end", false);
+    if (to < from) fail(label + " ends before it starts.");
+    const zones = Object.entries(v.zones ?? {});
+    if (zones.length > 8) fail(label + " allows at most 8 zones.");
+    return {
+      id: id(v.id, label),
+      target: targets.has(v.target) ? v.target : fail(label + " refers to an unknown meter."),
+      number: v.number ? text(v.number, label + " number", 60) : "",
+      from,
+      to,
+      zones: Object.fromEntries(zones.map(([k, x]) => [text(k, label + " zone", 40), number(x, label + " kWh", 0, 1e7)])),
+      amount: v.amount == null || v.amount === "" ? null : number(v.amount, label + " amount", 0, 1e8),
+      note: v.note ? text(v.note, label + " note", 300) : "",
+    };
+  }), "id", "Invoice identifiers").sort((a, b) => b.from.localeCompare(a.from));
+  return config;
+}
+
+// Accept either a raw configuration or an exported backup.
+export function fromBackup(data) {
+  if (data?.app === "energy_analyzer" && data.config) return validate(data.config);
+  return validate(data);
+}

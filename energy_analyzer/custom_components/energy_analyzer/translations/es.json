@@ -1,0 +1,15 @@
+{
+  "title": "Energy Analyzer",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Analyzer",
+        "description": "Conecta las tarjetas del panel con la app local Energy Analyzer."
+      }
+    },
+    "abort": {
+      "already_configured": "Energy Analyzer ya está configurado.",
+      "single_instance_allowed": "Energy Analyzer ya está configurado."
+    }
+  }
+}
