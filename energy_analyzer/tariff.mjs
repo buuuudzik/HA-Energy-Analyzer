@@ -303,7 +303,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
   const zones = new Map();
   const zone = (entries, z) => {
     const name = z?.name ?? "";
-    if (!entries.has(name)) entries.set(name, { name, color: z?.color ?? "#9aa7b1", kwh: 0, cost: 0, variableNet: 0, variableGross: 0 });
+    if (!entries.has(name)) entries.set(name, { name, color: z?.color ?? "#9aa7b1", kwh: 0, cost: 0, variableNet: 0, variableGross: 0, seller: 0, operator: 0 });
     return entries.get(name);
   };
   const addReading = (entry, kwh, energyGross, net, gross) => {
@@ -350,6 +350,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
       const energy = value * (z?.price ?? 0), energyGross = energy * factor;
       let costNet = energy, cost = energyGross;
       by.seller += energyGross;
+      let seller = energyGross, operator = 0;
       for (const charge of tariff?.charges ?? []) {
         const amount = value * chargePrice(charge, z?.id);
         const gross = amount * factor;
@@ -358,11 +359,15 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
         item.amount += gross;
         charges.set(charge.name, item);
         by[charge.by] += gross;
+        if (charge.by === "seller") seller += gross;
+        else operator += gross;
         chargeCost += gross;
         costNet += amount;
         cost += gross;
       }
       addReading(entry, value, energyGross, costNet, cost);
+      entry.seller += seller;
+      entry.operator += operator;
       if (meterZones) {
         addReading(zone(meterZones, z), value, energyGross, costNet, cost);
         hasReadings = true;
@@ -416,8 +421,9 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
     timeZone,
     ...(meterBreakdown && { meterBreakdown }),
     ...(days && { dailyUsage: dailySummary(days, readings.length, zones) }),
-    zones: [...zones.values()].map(({ name, color, kwh, cost, variableNet, variableGross }) => ({
+    zones: [...zones.values()].map(({ name, color, kwh, cost, variableNet, variableGross, seller, operator }) => ({
       name, color, kwh: round(kwh), cost: round(cost, 2),
+      seller: round(seller, 2), operator: round(operator, 2),
       averageRate: name && kwh > 0 ? { net: round(variableNet / kwh, 5), gross: round(variableGross / kwh, 5) } : null,
     })),
     buckets: buckets.map((b) => ({
@@ -538,6 +544,7 @@ export function settle(settlement, combined, parts, tariffFixedFees = null) {
     name: meter.name,
     kwh: analysis.totals.kwh,
     zones: Object.fromEntries(analysis.zones.filter((z) => z.kwh).map((z) => [z.name, z.kwh])),
+    zoneCosts: Object.fromEntries(analysis.zones.filter((z) => z.kwh).map((z) => [z.name, round(kind === "seller" ? z.seller : kind === "operator" ? z.operator : z.seller + z.operator, 2)])),
     cost: variableCost(analysis.totals, kind),
     share: ratio(analysis.totals.kwh, invoiced),
   }));

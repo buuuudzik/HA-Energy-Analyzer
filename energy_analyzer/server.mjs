@@ -147,7 +147,7 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
             "Content-Type": asset[1] + "; charset=utf-8",
             "Cache-Control": "no-cache",
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'",
           });
           return response.end(content);
         }
@@ -164,6 +164,7 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
         return json(response, 200, await runtime.reports());
       }
       if (request.method === "POST" && path === "api/analysis") return json(response, 200, await runtime.analysis(await body(request)));
+      if (request.method === "POST" && path === "api/settlement-simulation") return json(response, 200, await runtime.simulateSettlement(await body(request, 10_000)));
       if (request.method === "PUT" && path === "api/config") {
         await runtime.configure(await body(request));
         return json(response, 200, await runtime.panel());

@@ -170,6 +170,10 @@ test("Charges per zone, VAT and the seller/operator split", () => {
   near(totals.seller + totals.operator, totals.total);
   assert.deepEqual(totals.chargeItems.map((c) => [c.name, c.kwh]), [["Network", 744], ["OZE", 744]]);
   assert.deepEqual(totals.feeItems.map((f) => f.by), ["operator", "seller"]);
+  near(zones.find((zone) => zone.name === "Day").seller, 372 * 0.6 * 1.23);
+  near(zones.find((zone) => zone.name === "Day").operator, 372 * 0.31 * 1.23);
+  near(zones.find((zone) => zone.name === "Night").seller, 372 * 0.4 * 1.23);
+  near(zones.find((zone) => zone.name === "Night").operator, 372 * 0.06 * 1.23);
   assert.deepEqual(zones.map(({ name, averageRate }) => [name, averageRate]), [
     ["Day", { net: 0.91, gross: 1.1193 }],
     ["Night", { net: 0.46, gross: 0.5658 }],

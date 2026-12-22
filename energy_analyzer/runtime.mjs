@@ -6,7 +6,7 @@ import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, h
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.7";
+export const VERSION = "0.3.8";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -183,6 +183,25 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       }
     }
     return rows;
+  }
+
+  async function simulateSettlement(request) {
+    const settlement = config.settlements.find((item) => item.id === request.settlement);
+    const tariff = config.tariffs.find((item) => item.id === request.tariff);
+    if (!settlement || !tariff) throw new Error("Unknown settlement or tariff.");
+    const meters = settlement.meters.map((id) => config.meters.find((meter) => meter.id === id)).filter(Boolean);
+    if (!meters.length) throw new Error("Unknown meter.");
+    if (!connected && meters.some((meter) => !meter.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
+    const range = resolveRange({ view: "custom", from: settlement.from, to: settlement.to }, now(), timeZone);
+    const readings = await Promise.all(meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
+    const run = (items, tariffs = config.tariffs) => analyze({ readings: items, tariffs, holidays: config.holidays, range, timeZone, now: now() });
+    const simulated = readings.map(({ meter, hours }) => ({ meter: { ...meter, tariffs: [tariff.id] }, hours }));
+    const simulationTariffs = [{ ...tariff, validFrom: "", validTo: "" }];
+    const kind = settlement.kind ?? "full";
+    const current = run(readings), alternative = run(simulated, simulationTariffs);
+    const currentFees = settlement.fixedFees ?? settlementFixedFees(meters, config.tariffs, range.start, range.end, timeZone, kind);
+    const alternativeFees = settlementFixedFees(simulated.map((item) => item.meter), simulationTariffs, range.start, range.end, timeZone, kind);
+    return { current: round(variableCost(current.totals, kind) + currentFees, 2), alternative: round(variableCost(alternative.totals, kind) + alternativeFees, 2), kwh: alternative.totals.kwh, zones: alternative.zones.map(({ name, kwh }) => ({ name, kwh })) };
   }
 
   async function reportList() {
@@ -427,6 +446,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         return false;
       }
     },
+    simulateSettlement,
     config: () => config,
     async stop() {
       disconnect?.();

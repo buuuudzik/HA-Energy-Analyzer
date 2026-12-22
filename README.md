@@ -1,4 +1,4 @@
-# Energy Analyzer 0.3.7
+# Energy Analyzer 0.3.8
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -25,6 +25,9 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 - **PDF invoices**: drop a PDF invoice into the invoice form. The number, period, kWh per zone (from meter readings) and all lines are filled in automatically; check them and correct anything by hand before saving. The PDF is read in memory and never stored. Reading is heuristic (tested on Tauron invoices); scanned PDFs without a text layer must be entered manually.
 - **Rate check**: each invoice line shows the matching tariff rate and highlights differences. **Update tariff** copies the invoice rates, missing charges and fees into the tariff.
 - **Settlements**: enter an operator bill issued for a period (kWh per day/night zone, optionally reduced by production) and pick the sub-meters behind it. The app shows how many kWh and what part of the estimated cost the sub-meters explain, per zone and per meter, with charts.
+- Settlement details start collapsed. The cost pie chart splits the gross bill into estimated sub-meter costs by zone, fixed fees and the remaining cost; it requires a bill amount and a non-negative remainder.
+- Open an operator PDF next to a settlement for comparison. The preview stays in the browser session and must be selected again after reloading. On wider screens, the bill and settlement scroll independently.
+- **Tariff simulation** recalculates the measured sub-meter readings using a selected tariff and its fixed fees, without changing settings. It compares estimates for the measured meters, not the unmeasured remainder of the bill, and applies the selected tariff regardless of its validity dates.
 - **Bill breakdown**: the card and PDF show fixed fees, the remaining gross cost, and remaining kWh per zone. Fixed fees come from the selected tariffs by default; an optional form value overrides them. Daily whole-bill extrema are estimated by adding a constant daily remainder to measured extrema when all days have complete readings.
 - **PDF reports**: **Save PDF report** creates a settlement report with charts and saves it in `/data/reports`. Saved reports open or download later exactly as generated, without recalculation; they are not part of the JSON backup.
 - **Dashboard cards**: an overview of all meters and a meter chart with view switching.

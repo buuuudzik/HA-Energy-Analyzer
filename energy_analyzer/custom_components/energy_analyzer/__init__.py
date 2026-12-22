@@ -11,7 +11,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers import config_validation as cv
 
 DOMAIN = "energy_analyzer"
-VERSION = "0.3.7"
+VERSION = "0.3.8"
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 VIEWS = ["today", "24h", "week", "month", "billing", "year"]
 

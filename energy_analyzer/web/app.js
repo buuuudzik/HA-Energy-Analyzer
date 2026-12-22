@@ -35,7 +35,8 @@ const icon = (name) =>
 
 let data, lang = "en-US";
 const t = (key, ...args) => translate(lang, key, ...args);
-const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, includeFixedFees: true, showMeterBreakdown: false, request: 0, invoices: null, invoiceFilter: "", widgets: null, settlements: null, reports: null };
+const state = { tab: location.hash.slice(1) || "analysis", target: "", view: "billing", offset: 0, from: "", to: "", analysis: null, includeFixedFees: true, showMeterBreakdown: false, request: 0, invoices: null, invoiceFilter: "", widgets: null, settlements: null, reports: null, openSettlements: new Set() };
+const settlementPdfs = new Map();
 
 function haLanguage() {
   try {
@@ -959,6 +960,23 @@ const METER_COLORS = ["#2f7fd8", "#20a37a", "#e2742b", "#8e5bd8", "#d94f70", "#0
 const pct = (value) => (value == null ? "—" : number(lang, value * 100, 1) + " %");
 const meterName = (id) => data.config.meters.find((m) => m.id === id)?.name ?? id;
 
+function settlementPie(r, currency) {
+    const entries = r.meters.flatMap((meter, meterIndex) => Object.entries(meter.zoneCosts ?? {}).map(([zone, value], zoneIndex) => ({
+      label: `${meter.name} · ${zoneName(lang, zone)}`, value, kwh: meter.zones[zone] ?? 0,
+      color: METER_COLORS[(meterIndex * 3 + zoneIndex) % METER_COLORS.length],
+    })));
+    const fixed = r.totals.fixedFees, amount = r.totals.amount;
+    const remaining = amount == null || fixed == null ? null : amount - fixed - entries.reduce((sum, entry) => sum + entry.value, 0);
+    if (remaining == null || remaining < -0.01 || entries.some((entry) => entry.value < 0)) return `<p class="hint">${t("pieUnavailable")}</p>`;
+    entries.push({ label: t("fixedFeeTotal"), value: fixed, color: "#67747d" }, { label: t("remainingCost"), value: Math.max(0, remaining), color: "#c4a342" });
+    const positive = entries.filter((entry) => entry.value > 0);
+    const total = positive.reduce((sum, entry) => sum + entry.value, 0);
+    if (!total) return `<p class="hint">${t("pieUnavailable")}</p>`;
+    let position = 0;
+    const stops = positive.map((entry) => { const start = position; position += entry.value / total * 100; return `${entry.color} ${start}% ${position}%`; }).join(",");
+    return `<section class="settlement-pie"><h3>${t("costBreakdown")}</h3><div class="pie-layout"><div class="pie" role="img" aria-label="${esc(t("costBreakdown"))}" style="background:conic-gradient(${stops})"></div><ul>${positive.map((entry) => `<li><i class="dot" style="background:${entry.color}"></i><span>${esc(entry.label)}${entry.kwh == null ? "" : ` · ${number(lang, entry.kwh, 1)} kWh`}</span><strong>${money(lang, entry.value, currency)}</strong></li>`).join("")}</ul></div></section>`;
+}
+
 function explainBars(r) {
   const scale = Math.max(1, ...r.zones.map((z) => Math.max(z.invoiced, z.measured)));
   return `<div class="explain">${r.zones.map((z) => `<div class="explain-row"><span><i class="dot" style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</span>
@@ -1005,7 +1023,7 @@ function renderSettlements(main) {
   <p class="hint">${t("settlementHint")}</p>
   ${c.settlements.length ? c.settlements.map((s) => {
     const r = results.get(s.id), tot = r?.totals, saved = reports.filter((x) => x.settlement === s.id);
-    return `<article class="card invoice settlement"><header><h3>${esc(s.number || t("settlement"))} <small class="muted">${day(lang, s.from)} – ${day(lang, s.to)} · ${kindLabel(s.kind)}</small></h3><div>
+    return `<article class="card invoice settlement"><details data-settlement="${esc(s.id)}" ${state.openSettlements.has(s.id) ? "open" : ""}><summary><h3>${esc(s.number || t("settlement"))} <small class="muted">${day(lang, s.from)} – ${day(lang, s.to)} · ${kindLabel(s.kind)}</small></h3></summary><div class="settlement-layout ${settlementPdfs.has(s.id) ? "with-pdf" : ""}"><div class="settlement-content"><header><div>
       <button class="ghost icon-only" data-edit="${esc(s.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del="${esc(s.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p class="muted small">${icon("meters")}${t("subMeters")}: ${s.meters.map((m) => esc(meterName(m))).join(", ")}</p>
@@ -1017,6 +1035,7 @@ function renderSettlements(main) {
         <div class="stat"><small>${t("estimatedCost")}</small><strong>${money(lang, tot.cost, c.currency)}</strong>${tot.amount != null ? `<small class="muted">${t("grossAmount")} ${money(lang, tot.amount, c.currency)}</small>` : ""}</div>
       </div>
       ${explainBars(r)}
+      ${settlementPie(r, c.currency)}
       <div class="scroll"><table class="zones"><thead><tr><th>${t("zone")}</th><th>${t("invoiced")}</th><th>${t("production")}</th><th>${t("measured")}</th><th>${t("remainingUsage")}</th><th>${t("explained")}</th></tr></thead><tbody>
         ${r.zones.map((z) => `<tr><td>${esc(zoneName(lang, z.name))}</td><td>${number(lang, z.invoiced, 1)}</td><td>${z.production ? number(lang, z.production, 1) : "—"}</td><td>${number(lang, z.measured, 1)}</td><td>${number(lang, z.unexplained, 1)}</td><td>${pct(z.share)}</td></tr>`).join("")}
         <tr class="sum"><td>${t("total")}</td><td>${number(lang, tot.invoiced, 1)}</td><td>${tot.production ? number(lang, tot.production, 1) : "—"}</td><td>${number(lang, tot.measured, 1)}</td><td>${number(lang, tot.unexplained, 1)}</td><td>${pct(tot.share)}</td></tr>
@@ -1031,13 +1050,42 @@ function renderSettlements(main) {
       ${r.daily ? settlementDailyTable(r.daily) : ""}
       ${r.coverage < 0.98 ? `<p class="warn small">${icon("alert")}${t("coverage", number(lang, r.coverage * 100, 0) + " %")}</p>` : ""}`}
       ${s.note ? `<p class="muted small">${esc(s.note)}</p>` : ""}
+      <section class="simulation"><h3>${t("tariffSimulation")}</h3><p class="hint">${t("simulationHint")}</p><div class="row"><label>${t("tariff")}<select data-simulation-tariff="${esc(s.id)}">${c.tariffs.map((tariff) => `<option value="${esc(tariff.id)}">${esc(tariff.name)}</option>`).join("")}</select></label><button data-simulate="${esc(s.id)}" ${c.tariffs.length ? "" : "disabled"}>${icon("analysis")}${t("simulate")}</button></div><div data-simulation-result="${esc(s.id)}" role="status"></div></section>
       <div class="row between"><button data-report="${esc(s.id)}" ${r && !r.error ? "" : "disabled"}>${icon("download")}${t("generateReport")}</button></div>
       ${saved.length ? `<details class="reports" open><summary>${t("savedReports")} (${saved.length})</summary><ul class="report-list">${reportRows(saved)}</ul></details>` : ""}
-    </article>`;
+      </div><section class="pdf-comparison"><h3>${t("operatorPdf")}</h3><label class="button">${icon("upload")}${t("choosePdf")}<input type="file" accept="application/pdf,.pdf" data-settlement-pdf="${esc(s.id)}" hidden></label><p class="hint">${t("pdfLocalHint")}</p>${settlementPdfs.has(s.id) ? `<div class="pdf-preview"><a href="${esc(settlementPdfs.get(s.id).url)}" target="_blank" rel="noopener">${icon("open")}${esc(settlementPdfs.get(s.id).name)}</a><iframe src="${esc(settlementPdfs.get(s.id).url)}" title="${esc(t("operatorPdf"))}"></iframe></div>` : ""}</section></div></details></article>`;
   }).join("") : `<p class="card muted">${t("noSettlements")}</p>`}
   ${orphans.length ? `<section class="card"><h3>${icon("invoices")}${t("savedReports")}</h3><ul class="report-list">${reportRows(orphans)}</ul></section>` : ""}
   <p class="hint">${t("noReports")}</p>`;
   $("[data-add]", main).onclick = () => settlementDialog();
+  $$("details[data-settlement]", main).forEach((details) => (details.ontoggle = () => {
+    if (details.open) state.openSettlements.add(details.dataset.settlement);
+    else state.openSettlements.delete(details.dataset.settlement);
+  }));
+  $$("[data-settlement-pdf]", main).forEach((input) => (input.onchange = () => {
+    const file = input.files[0];
+    if (!file) return;
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) return toast(t("invalidPdf"), true);
+    const id = input.dataset.settlementPdf;
+    if (settlementPdfs.has(id)) URL.revokeObjectURL(settlementPdfs.get(id).url);
+    settlementPdfs.set(id, { url: URL.createObjectURL(file), name: file.name });
+    state.openSettlements.add(id);
+    render();
+  }));
+  $$("[data-simulate]", main).forEach((button) => (button.onclick = async () => {
+    const details = button.closest("details[data-settlement]");
+    const result = $("[data-simulation-result]", details);
+    button.disabled = true;
+    result.textContent = t("loading");
+    try {
+      const simulation = await api("api/settlement-simulation", { method: "POST", body: JSON.stringify({ settlement: button.dataset.simulate, tariff: $("[data-simulation-tariff]", details).value }) });
+      result.innerHTML = `<p><strong>${t("currentEstimate")}: ${money(lang, simulation.current, c.currency)}</strong> · <strong>${t("simulationEstimate")}: ${money(lang, simulation.alternative, c.currency)}</strong> · ${t("difference")}: ${money(lang, simulation.alternative - simulation.current, c.currency)}</p><p>${t("measured")}: ${number(lang, simulation.kwh, 1)} kWh · ${simulation.zones.filter((zone) => zone.kwh).map((zone) => `${esc(zoneName(lang, zone.name))}: ${number(lang, zone.kwh, 1)} kWh`).join(" · ")}</p>`;
+    } catch (error) {
+      result.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }));
   $$("[data-edit]", main).forEach((b) => (b.onclick = () => settlementDialog(c.settlements.find((s) => s.id === b.dataset.edit))));
   $$("[data-del]", main).forEach((b) => (b.onclick = () => {
     const item = c.settlements.find((s) => s.id === b.dataset.del);
@@ -1102,6 +1150,7 @@ function settlementDialog(settlement) {
     }).join("");
   };
   const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? "selected" : ""}>${esc(label)}</option>`;
+  let importedPdf = null;
   const form = dialog(settlement ? t("settlement") : t("addSettlement"), `
     <label class="drop" data-pdf>${icon("upload")}<span>${t("dropPdf")}</span><input type="file" accept="application/pdf,.pdf" name="pdf"></label>
     <p class="hint pdf-status" role="status"></p>
@@ -1129,6 +1178,12 @@ function settlementDialog(settlement) {
       const next = clone(c);
       next.settlements = settlement ? next.settlements.map((x) => (x.id === settlement.id ? item : x)) : [item, ...next.settlements];
       await saveConfig(next);
+      if (importedPdf) {
+        if (settlementPdfs.has(item.id)) URL.revokeObjectURL(settlementPdfs.get(item.id).url);
+        settlementPdfs.set(item.id, { url: URL.createObjectURL(importedPdf), name: importedPdf.name });
+        state.openSettlements.add(item.id);
+        render();
+      }
     }, { wide: true });
   const selected = () => $$("[name=meter]:checked", form).map((x) => x.value);
   const readZones = () => $$(".zone-kwh", form).map((row) => ({
@@ -1185,6 +1240,7 @@ function settlementDialog(settlement) {
         else values.push({ name, kwh: z.kwh, production: 0 });
       }
       redraw(values);
+      importedPdf = file;
       status.textContent = t("pdfRead", result.zones.length);
     } catch (error) {
       status.classList.add("error");

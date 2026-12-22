@@ -240,6 +240,7 @@ test("settlements explain a bill with sub-meters and reports are stored as snaps
   assert.equal(result.totals.share, 0.96);
   assert.equal(result.zones[0].billed, 480);
   assert.deepEqual(result.meters.map((m) => [m.id, m.kwh, m.cost]), [["a", 240, 240], ["b", 240, 240]]);
+  assert.deepEqual(result.meters.map((meter) => meter.zoneCosts), [{ All: 240 }, { All: 240 }]);
   assert.equal(result.totals.cost, 480);
   assert.equal(result.totals.fixedFees, 10);
   assert.equal(result.totals.unexplainedCost, 210);
@@ -274,4 +275,26 @@ test("settlements explain a bill with sub-meters and reports are stored as snaps
   assert.deepEqual(await (await fetch(url + "api/reports/" + entry.id, { method: "DELETE" })).json(), []);
   assert.equal(files.has("/data/reports/" + entry.id + ".pdf"), false);
   await assert.rejects(runtime.saveReport({ settlement: "s1" }), /Unknown settlement/);
+});
+
+test("settlement tariff simulation recalculates readings without changing configuration", async (t) => {
+  const { runtime } = memoryRuntime();
+  await runtime.start();
+  t.after(() => runtime.stop());
+  const alternative = { ...config.tariffs[0], id: "alternative", name: "Alternative", validFrom: "2027-01-01", defaultZone: "day", zones: [{ id: "day", name: "Day", color: "#f2a516", price: 2 }, { id: "night", name: "Night", color: "#3f51d8", price: 1 }], rules: [{ zone: "night", days: [1, 2, 3, 4, 5, 6, 7], from: 0, to: 12 }] };
+  await runtime.configure({ ...config, tariffs: [...config.tariffs, alternative], settlements: [{ id: "s1", from: "2026-03-01", to: "2026-03-10", kind: "full", zones: [{ name: "All", kwh: 500 }], meters: ["a", "b"], amount: 700 }] });
+  const before = structuredClone(runtime.config());
+  const result = await runtime.simulateSettlement({ settlement: "s1", tariff: "alternative" });
+  assert.equal(result.kwh, 480);
+  assert.equal(result.current, 490);
+  assert.equal(result.alternative, 730);
+  assert.deepEqual(result.zones, [{ name: "Day", kwh: 240 }, { name: "Night", kwh: 240 }]);
+  assert.deepEqual(runtime.config(), before);
+  await assert.rejects(runtime.simulateSettlement({ settlement: "s1", tariff: "missing" }), /Unknown/);
+  const server = createApp(runtime, { local: true }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((resolve) => server.once("listening", resolve));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/settlement-simulation`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settlement: "s1", tariff: "alternative" }) });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), result);
 });
