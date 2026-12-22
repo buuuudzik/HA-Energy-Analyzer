@@ -249,7 +249,7 @@ function renderMeters(main) {
   main.innerHTML = `<section class="section-head"><h2>${icon("meters")}${t("meters")}</h2><button class="primary" data-add-meter>${icon("plus")}${t("addMeter")}</button></section>
   <div class="grid cards">${c.meters.map((m) => {
     const entity = data.entities.find((e) => e.id === m.entity);
-    return `<article class="card item"><header><h3>${esc(m.name)}</h3><div>
+    return `<article class="card item meter-card"><header><h3>${esc(m.name)}</h3><div>
       <button class="ghost icon-only" data-edit-meter="${esc(m.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del-meter="${esc(m.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p class="mono">${esc(m.entity)}${entity && entity.statistics === false ? ` <span class="pill warn">${t("noStatistics")}</span>` : ""}</p>

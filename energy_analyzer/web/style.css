@@ -127,6 +127,7 @@ table.zones tr.sum td { font-weight: 600; border-bottom: 0; }
 .item header, .invoice header { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; }
 .item header > div, .invoice header > div { display: flex; flex: none; }
 .item h3 small, .invoice h3 small { font-weight: 400; margin-left: .3rem; }
+.meter-card h3, .meter-card .mono { overflow-wrap: anywhere; }
 .invoice h3 { flex-wrap: wrap; }
 
 .schedule { display: grid; grid-template-columns: 2.6rem repeat(24, 1fr); gap: 1px; font-size: .7rem; margin: .5rem 0; }
