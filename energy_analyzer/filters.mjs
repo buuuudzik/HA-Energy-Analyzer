@@ -90,3 +90,55 @@ export function filteredHours(hours, spans, until) {
     return {...row,samples,kwh:samples.reduce((n,s) => n+s.kwh,0)};
   });
 }
+
+const stateLists = new Map([
+  ["climate","hvac_modes"], ["select","options"], ["input_select","options"],
+  ["sensor","options"], ["water_heater","operation_list"], ["humidifier","available_modes"]
+]);
+const attributeLists = new Map([
+  ["source","source_list"], ["sound_mode","sound_mode_list"], ["effect","effect_list"],
+  ["preset_mode","preset_modes"], ["fan_mode","fan_modes"], ["swing_mode","swing_modes"],
+  ["swing_horizontal_mode","swing_horizontal_modes"], ["operation_mode","operation_list"],
+  ["mode","available_modes"], ["color_mode","supported_color_modes"], ["current_option","options"]
+]);
+const switches = new Set(["binary_sensor","switch","input_boolean","light","fan","automation","humidifier","siren","remote","update"]);
+const fixedStates = new Map([
+  ["cover",["open","opening","closed","closing"]],
+  ["sun",["above_horizon","below_horizon"]],
+  ["timer",["idle","active","paused"]],
+  ["calendar",["on","off"]],
+  ["schedule",["on","off"]]
+]);
+const scalar = v => ["boolean","number","string"].includes(typeof v);
+
+function choices(field, row, current) {
+  const domain = field.entity.split(".")[0];
+  if (field.field === "age") return [];
+  if (field.field === "state" && switches.has(domain)) return ["on","off"];
+  if (field.field === "state" && fixedStates.has(domain)) return fixedStates.get(domain);
+  if (typeof current === "boolean") return ["true","false"];
+  const list = field.field === "state" ? stateLists.get(domain) : attributeLists.get(field.attribute);
+  const options = list && row.a[list];
+  return Array.isArray(options) ? [...new Set(options.filter(scalar).map(String))] : [];
+}
+
+// Only return requested fields, never the full get_states response.
+export function liveFilter({fields,rule}, snapshot, time) {
+  const test = rule ? normalizeRule(rule) : null;
+  const items = test ? leaves(test) : fields;
+  if (!Array.isArray(items) || items.length > 64) throw Error("Invalid filter fields");
+  const states = new Map(snapshot.map(s => [s.entity_id, {
+    s:s.state, a:s.attributes ?? {}, lu:Date.parse(s.last_updated)/1000
+  }]));
+  const rows = items.map(field => {
+    const row = states.get(field.entity);
+    const result = test ? evaluate(field,states,time) : undefined;
+    if (!row) return {current:null,options:[],attributes:[],result};
+    const attributes = field.field === "attribute" ? Object.keys(row.a).filter(k => scalar(row.a[k])).sort() : [];
+    let current = row.s;
+    if (field.field === "attribute") current = attributes.includes(field.attribute) ? row.a[field.attribute] : null;
+    if (field.field === "age") current = Number.isFinite(row.lu) ? (time-row.lu*1000)/60000 : null;
+    return {current:scalar(current) ? current : null, options:choices(field,row,current), attributes,result};
+  });
+  return {time,rows,result:test ? evaluate(test,states,time) : undefined};
+}

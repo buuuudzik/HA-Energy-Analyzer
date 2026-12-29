@@ -2,6 +2,11 @@ export const languages = ["en-US", "pl-PL", "de-DE", "es-ES", "fr-FR", "it-IT", 
 export const resolveLanguage = (s) => languages.find((l) => l.slice(0, 2) === String(s ?? "").slice(0, 2)) || languages[0];
 
 const words = {
+  liveNow: "Current value|Teraz|Aktueller Wert|Valor actual|Valeur actuelle|Valore attuale|Valor atual",
+  liveChoices: "Choose a value|Wybierz wartość|Wert wählen|Elegir valor|Choisir une valeur|Scegli un valore|Escolher valor",
+  liveTest: "Test now|Testuj teraz|Jetzt testen|Probar ahora|Tester maintenant|Prova ora|Testar agora",
+  liveUnknown: "Unknown|Brak danych|Unbekannt|Desconocido|Inconnu|Sconosciuto|Desconhecido",
+  liveHint: "Pick a suggestion or enter your own value.|Wybierz podpowiedź lub wpisz własną wartość.|Vorschlag wählen oder eigenen Wert eingeben.|Elige una sugerencia o escribe un valor.|Choisissez une suggestion ou saisissez une valeur.|Scegli un suggerimento o inserisci un valore.|Escolha uma sugestão ou introduza um valor.",
   filters: "Filters|Filtry|Filter|Filtros|Filtres|Filtri|Filtros",
   filter: "Filter|Filtr|Filter|Filtro|Filtre|Filtro|Filtro",
   condition: "Condition|Warunek|Bedingung|Condición|Condition|Condizione|Condição",

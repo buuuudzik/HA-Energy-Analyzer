@@ -119,6 +119,7 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
     const path = new URL(request.url, "http://localhost").pathname.slice(1);
     try {
       if (request.method === "GET") {
+        if (path === "api/filter-entities") return json(response, 200, await runtime.filterEntities());
         if (path === "api/status") return json(response, 200, await runtime.panel());
         if (path === "api/invoices") return json(response, 200, await runtime.invoices());
         if (path === "api/widgets") return json(response, 200, await widgets());
@@ -163,6 +164,7 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
         await runtime.deleteReport(removed[1]);
         return json(response, 200, await runtime.reports());
       }
+      if (request.method === "POST" && path === "api/filter-live") return json(response, 200, await runtime.live(await body(request, 100000)));
       if (request.method === "POST" && path === "api/filter") return json(response, 200, await runtime.preview(await body(request)));
       if (request.method === "POST" && path === "api/analysis") return json(response, 200, await runtime.analysis(await body(request)));
       if (request.method === "POST" && path === "api/settlement-simulation") return json(response, 200, await runtime.simulateSettlement(await body(request, 10_000)));

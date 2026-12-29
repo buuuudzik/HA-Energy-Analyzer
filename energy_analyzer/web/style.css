@@ -277,3 +277,11 @@ table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
 .flag-null { background: repeating-linear-gradient(45deg,#85939d 0 3px,#bec9d0 3px 6px); }
 [data-chart] i { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; margin-right: .4rem; }
 [data-chart] .row { margin-bottom: .6rem; }
+.filter-rule [data-current], [data-picker] { flex: 1 0 100%; min-width: 0; font-size: .85rem; overflow-wrap: anywhere; }
+.filter-rule [data-current]:empty { display: none; }
+[data-current] button { padding: .2rem .6rem; font-size: inherit; max-width: 100%; white-space: normal; }
+[data-current] b, [data-live-status], [data-picker] b { color: var(--accent); }
+[data-picker] { max-height: 14rem; overflow: auto; border: 1px solid var(--line); border-radius: .5rem; }
+[data-picker] [role=option] { display: flex; justify-content: space-between; gap: .75rem; cursor: pointer; padding: .5rem; }
+[data-picker] b { max-width: 40%; text-align: right; }
+[data-picker] [role=option]:hover, [data-picker] [aria-selected] { background: color-mix(in srgb,var(--accent) 12%,transparent); }

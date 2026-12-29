@@ -338,8 +338,9 @@ function filterDialog(filter) {
   const rule = clone(filter?.rule ?? group());
   const form = dialog(t("filter"), `
     <label>${t("name")}<input name="name" required maxlength="60" value="${esc(filter?.name ?? "")}"></label>
-    <datalist id="filterEntities">${data.filterEntities.map(id => `<option value="${esc(id)}"></option>`).join("")}</datalist>
-    <div data-tree></div>`, async form => {
+    <p class="hint">${t("liveHint")}</p><div data-tree></div>
+    <div class="row"><button type="button" data-test-filter>${icon("check")}${t("liveTest")}</button>
+    <strong role="status" data-live-status></strong></div>`, async form => {
       const next = clone(data.config);
       const name = form.elements.namedItem("name").value;
       const item = {id:filter?.id ?? slug(name,new Set(next.filters.map(f => f.id))),name,rule};
@@ -347,6 +348,131 @@ function filterDialog(filter) {
       else next.filters.push(item);
       await saveConfig(next);
     }, {wide:true});
+  const status = $("[data-live-status]",form);
+  let generation = 0, timer;
+  const verdict = value => value == null ? t("liveUnknown") : String(value).toUpperCase();
+  function invalidate() {
+    generation++;
+    clearTimeout(timer);
+    status.textContent = "";
+    $$("[data-verdict]",form).forEach(el => el.textContent = "");
+  }
+  function refresh(test = false) {
+    invalidate();
+    const version = generation;
+    const rows = $$(".filter-rule",form);
+    const fields = rows.map(row => ({
+      entity:$("[data-key=entity]",row).value,
+      field:$("[data-key=field]",row).value,
+      attribute:$("[data-key=attribute]",row)?.value.trim()
+    }));
+    if (!test && !fields.some(f => f.entity.includes("."))) return;
+    if (test) status.textContent = "…";
+    timer = setTimeout(async () => {
+      try {
+        const response = await api("api/filter-live",{method:"POST",body:JSON.stringify(test ? {rule} : {fields})});
+        if (version !== generation || !form.isConnected) return;
+        response.rows.forEach(({current,options,attributes,result},i) => {
+          const row = rows[i], value = $("[data-key=value]",row);
+          const attrs = $("datalist",row);
+          if (attrs) attrs.innerHTML = attributes.map(a => `<option value="${esc(a)}"></option>`).join("");
+          const info = $("[data-current]",row);
+          info.replaceChildren();
+          if (!fields[i].entity) return;
+          const age = fields[i].field === "age";
+          const display = current == null ? "—" : age ? number(lang,current,2)+" min" : String(current);
+          info.innerHTML = `<span>${t("liveNow")} <b>${esc(display)}</b></span><strong data-verdict>${test ? verdict(result) : ""}</strong>`;
+          const pick = v => {
+            value.value = v;
+            value.dispatchEvent(new Event("input"));
+          };
+          const values = options.length ? options : current != null && !age ? [String(current)] : [];
+          if (values.length > 8) {
+            const select = document.createElement("select");
+            select.add(new Option(t("liveChoices"),""));
+            for (const v of values) select.add(new Option(v,v));
+            select.onchange = () => { if (select.selectedIndex) pick(select.value); select.selectedIndex = 0; };
+            info.append(select);
+          } else {
+            for (const v of values) {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.textContent = v;
+              button.onclick = () => pick(v);
+              info.append(button);
+            }
+          }
+        });
+        if (test) status.textContent = verdict(response.result)+" · "+new Date(response.time).toLocaleTimeString(lang,{timeZone:data.timeZone});
+      } catch (e) {
+        if (version === generation) status.textContent = e.message;
+      }
+    }, test ? 0 : 300);
+  }
+  $("[data-test-filter]",form).onclick = () => {
+    for (const el of $$("[data-tree] input",form)) if (!el.reportValidity()) return;
+    refresh(true);
+  };
+  form.closest("dialog").addEventListener("close",invalidate,{once:true});
+
+  function entityPicker(input) {
+    const list = $("[data-picker]",input.closest(".filter-rule"));
+    let items = [], cursor = -1, poll, request = 0;
+    const hide = () => {
+      request++;
+      cursor = -1;
+      clearTimeout(poll);
+      list.hidden = true;
+      input.setAttribute("aria-expanded","false");
+    };
+    const choose = id => {
+      input.value = id;
+      input.dispatchEvent(new Event("input"));
+      input.blur();
+    };
+    const show = () => {
+      const term = input.value.toLowerCase().trim();
+      const matches = items.filter(item => item.id.includes(term));
+      cursor = -1;
+      list.innerHTML = matches.map(({id,state,unit}) =>
+        `<div role="option" data-entity="${esc(id)}"><span>${esc(id)}</span><b>${esc(state)} ${esc(unit)}</b></div>`).join("");
+      list.hidden = !matches.length;
+      input.setAttribute("aria-expanded",String(!list.hidden));
+    };
+    async function load() {
+      try {
+        const id = ++request;
+        const fresh = await api("api/filter-entities");
+        if (id !== request || document.activeElement !== input) return;
+        items = fresh;
+        if (cursor < 0) show();
+        poll = setTimeout(load,15000);
+      } catch (e) { if (document.activeElement === input) status.textContent = e.message; }
+    }
+    input.onfocus = () => { items = []; load(); };
+    input.onblur = hide;
+    input.addEventListener("input",show);
+    list.onmousedown = e => e.preventDefault();
+    list.onclick = e => {
+      const option = e.target.closest("[data-entity]");
+      if (option) choose(option.dataset.entity);
+    };
+    input.onkeydown = e => {
+      if (list.hidden) return;
+      if (e.key === "Escape") { e.preventDefault(); hide(); return; }
+      if (e.key === "Enter" && cursor >= 0) {
+        e.preventDefault();
+        choose(list.children[cursor].dataset.entity);
+      }
+      if (["ArrowDown","ArrowUp"].includes(e.key)) {
+        e.preventDefault();
+        list.children[cursor]?.removeAttribute("aria-selected");
+        cursor = Math.max(0,Math.min(list.children.length-1,cursor+(e.key === "ArrowDown" ? 1 : -1)));
+        list.children[cursor].setAttribute("aria-selected","true");
+        list.children[cursor].scrollIntoView({block:"nearest"});
+      }
+    };
+  }
   function draw() {
     const nodes = [];
     function renderNode(r, parent, index) {
@@ -360,17 +486,25 @@ function filterDialog(filter) {
         <div class="row"><button type="button" data-leaf="${i}">${icon("plus")}${t("condition")}</button>
         <button type="button" data-group="${i}">${icon("plus")}${t("group")}</button></div></fieldset>`;
       const age = r.field === "age";
-      return `<div class="row filter-rule">${input("entity","binary_sensor.charging",'list="filterEntities"')}
+      return `<div class="row filter-rule">${input("entity","binary_sensor.charging",'autocomplete="off" role="combobox" aria-expanded="false" aria-controls="picker-'+i+'"')}
         ${select("field",["state","attribute","age"])}
-        ${r.field === "attribute" ? input("attribute","hvac_action") : ""}
+        ${r.field === "attribute" ? input("attribute","hvac_action",'list="attributes-'+i+'"') + `<datalist id="attributes-${i}"></datalist>` : ""}
         ${select("op",age ? ["<",">","<=",">="] : ["=","!=","<",">","<=",">="])}
-        ${input("value",age ? "min" : "on / home / 20",age ? 'type="number" step="any" min="0" max="525600"' : "")}${remove}</div>`;
+        ${input("value",age ? "min" : "on / home / 20",age ? 'type="number" step="any" min="0" max="525600"' : "")}${remove}
+        <div data-picker id="picker-${i}" role="listbox" hidden></div>
+        <div class="row" data-current></div></div>`;
     }
     const tree = $("[data-tree]",form);
     tree.innerHTML = renderNode(rule);
+    $$("[data-key=entity]",tree).forEach(entityPicker);
+    refresh();
     $$("[data-key]",tree).forEach(el => el.oninput = () => {
       const {r} = nodes[el.dataset.i], key = el.dataset.key;
       r[key] = el.value;
+      if (key === "entity" || key === "attribute") {
+        $("[data-current]",el.closest(".filter-rule")).replaceChildren();
+        refresh();
+      } else if (key !== "field") refresh();
       if (key === "field") {
         r.op = r.field === "age" ? "<" : "=";
         r.value = "";

@@ -1,4 +1,4 @@
-import { lookback, dependencies, timeline, filteredHours } from "./filters.mjs";
+import { liveFilter, lookback, dependencies, timeline, filteredHours } from "./filters.mjs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -7,7 +7,7 @@ import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invo
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.4.1";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -308,7 +308,6 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
           .then((rows) => new Set(rows.map((r) => r.statistic_id)), () => null);
         entityCache = {
           at: now(),
-          ids: states.map(s => s.entity_id).sort(),
           list: states
             .filter((s) => s.entity_id.startsWith("sensor.") &&
               (s.attributes?.device_class === "energy" || ENERGY_UNITS.includes(s.attributes?.unit_of_measurement)))
@@ -379,6 +378,15 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         },
       });
     },
+    async filterEntities() {
+      const states = await ha.call("get_states");
+      return states.map(s => ({id:s.entity_id,state:s.state,unit:s.attributes?.unit_of_measurement ?? ""}))
+        .sort((a,b) => a.id.localeCompare(b.id));
+    },
+    async live(request) {
+      const states = await ha.call("get_states");
+      return liveFilter(request,states,now());
+    },
     async preview({id,from,to}) {
       const rule = config.filters.find(f => f.id === id)?.rule;
       if (!rule) throw Error("Unknown filter");
@@ -395,7 +403,6 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         timeZone,
         today: keyOf(now(), timeZone),
         entities: await energyEntities(),
-        filterEntities: entityCache.ids ?? [],
         holidays: { [year]: holidayList(year, config.holidays), [year + 1]: holidayList(year + 1, config.holidays) },
       };
     },

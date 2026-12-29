@@ -1,4 +1,4 @@
-# Energy Analyzer 0.4.0
+# Energy Analyzer 0.4.1
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -9,6 +9,8 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 ![Analysis](screenshots/analysis.png)
 
 ## Features
+
+Search entities by ID to see current states. Pick a suggested value or type your own. **Test now** evaluates the draft without saving it.
 
 Assign a filter to a meter or sum. Only true intervals count. Energy within a sample is prorated by time.
 
@@ -83,6 +85,8 @@ npm run dev                   # http://127.0.0.1:8099, demo meters work offline
 
 ## Polski
 
+Wyszukaj encję po identyfikatorze, aby zobaczyć jej stan. Wybierz podpowiedź lub wpisz własną wartość. **Testuj teraz** sprawdza filtr bez zapisywania.
+
 Przypisz filtr do licznika lub sumy w zakładce Liczniki. Liczą się tylko okresy true. Energię w obrębie odczytu dzielimy proporcjonalnie do czasu.
 
 `binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
@@ -113,6 +117,8 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 
 ## Deutsch
 
+Die Entitätssuche zeigt aktuelle Zustände. Wert auswählen oder eingeben und mit **Jetzt testen** ohne Speichern prüfen.
+
 Filter einem Zähler oder einer Summe zuweisen. Nur true zählt. Energie wird zeitanteilig aufgeteilt.
 
 `binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
@@ -130,6 +136,8 @@ Abrechnungen und PDFs zeigen Fixkosten, Restbetrag, verbleibende kWh je Zone und
 Beim Ändern des Abrechnungstags zeigt die Vorschau den aktuellen Zeitraum minutengenau an.
 
 ## Español
+
+La búsqueda muestra los estados actuales. Elige un valor o escribe uno propio y pulsa **Probar ahora** sin guardar.
 
 Asigna un filtro a un contador o suma. Solo cuenta true. La energía se prorratea por tiempo.
 
@@ -149,6 +157,8 @@ Al cambiar el día de facturación, la vista previa muestra el periodo actual co
 
 ## Français
 
+La recherche affiche les états actuels. Choisissez ou saisissez une valeur et cliquez sur **Tester maintenant** sans enregistrer.
+
 Associez un filtre à un compteur ou une somme. Seul true compte. Énergie répartie au prorata du temps.
 
 `binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
@@ -167,6 +177,8 @@ En modifiant le jour de facturation, l’aperçu indique la période en cours à
 
 ## Italiano
 
+La ricerca mostra gli stati attuali. Scegli o inserisci un valore e premi **Prova ora** senza salvare.
+
 Assegna un filtro a un contatore o somma. Conta solo true. Energia ripartita in proporzione al tempo.
 
 `binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
@@ -184,6 +196,8 @@ I conguagli e i PDF mostrano quote fisse, costo residuo, kWh residui per fascia 
 Modificando il giorno di fatturazione, l’anteprima mostra il periodo corrente con precisione al minuto.
 
 ## Português
+
+A pesquisa mostra os estados atuais. Escolha ou introduza um valor e prima **Testar agora** sem guardar.
 
 Atribua um filtro a um contador ou soma. Só conta true. Energia proporcional ao tempo.
 
