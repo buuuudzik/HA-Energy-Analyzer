@@ -2,11 +2,11 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { defaults, fromBackup, validate } from "./config.mjs";
-import { analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, round, settle, settlementFixedFees, variableCost, VIEWS } from "./tariff.mjs";
+import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invoiceAmount, tariffFor, holidayList, keyOf, parts, resolveRange, round, settle, settlementFixedFees, variableCost, VIEWS } from "./tariff.mjs";
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.8";
+export const VERSION = "0.3.9";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -106,7 +106,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
           const kwh = [...readings.values()].reduce((sum, value) => sum + value, 0);
           const complete = t + HOUR <= until && Array.from({ length: 12 }, (_, i) => t + i * FIVE_MINUTES)
             .every((slot) => readings.has(slot));
-          hours.set(t, { t, kwh, complete });
+          hours.set(t, { t, kwh, complete, samples: [...readings].map(([t,kwh]) => ({t,kwh})) });
         }
       }
     }
@@ -125,6 +125,36 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     return promise;
   }
 
+  // Only ask for short-term statistics at partial-hour boundaries.
+  async function meterSeries(meter, range, scope) {
+    const hours = await series(meter.entity, range.start, range.end);
+    if (!meter.adjustments?.length || meter.entity.startsWith("demo.")) return { meter, hours };
+    const boundaries = new Set();
+    for (const a of meter.adjustments) {
+      if (!a.to || !appliesTo(a, scope)) continue;
+      for (const value of [a.from, a.to]) {
+        const ms = wallMinute(value, timeZone);
+        if (ms % HOUR && ms >= range.start && ms < range.end) boundaries.add(Math.floor(ms / HOUR) * HOUR);
+      }
+    }
+    const enriched = [];
+    for (const row of hours) {
+      if (!boundaries.has(row.t) || row.samples) { enriched.push(row); continue; }
+      const key = "detail|" + meter.entity + "|" + row.t;
+      let hit = cache.get(key);
+      if (!hit || now() - hit.at > 3600000) {
+        if (cache.size > 300) cache.delete(cache.keys().next().value);
+        hit = { at: now(), promise: statistics(meter.entity, row.t, row.t + HOUR, "5minute").catch(() => []) };
+        cache.set(key, hit);
+      }
+      const samples = (await hit.promise).filter(s => s.t >= row.t && s.t < row.t + HOUR).sort((a,b) => a.t-b.t);
+      const full = samples.length === 12 && samples.every((s,i) => s.t === row.t + i * FIVE_MINUTES)
+        && Math.abs(samples.reduce((sum,s) => sum + s.kwh, 0) - row.kwh) < 1e-6;
+      enriched.push(full ? { ...row, samples } : row);
+    }
+    return { meter, hours: enriched };
+  }
+
   function target(id) {
     const meter = config.meters.find((m) => m.id === id);
     if (meter) return { id, name: meter.name, kind: "meter", billingDay: meter.billingDay, meters: [meter] };
@@ -140,9 +170,11 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     const offset = Number.isInteger(request.offset) && Math.abs(request.offset) <= 600 ? request.offset : 0;
     const range = resolveRange({ view, offset, from: request.from, to: request.to, billingDay: t.billingDay }, now(), timeZone);
     if (!connected && t.meters.some((m) => !m.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
-    const readings = await Promise.all(t.meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
+    const viewScope = ["invoices","settlements"].includes(request.scope) ? request.scope : "analysis";
+    const scope = viewScope !== "analysis" && request.documentId ? viewScope + ":" + request.documentId : viewScope;
+    const readings = await Promise.all(t.meters.map(meter => meterSeries(meter, range, scope)));
     const result = analyze({
-      readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now(),
+      scope, readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now(),
       includeMeterBreakdown: forPanel && t.kind === "sum",
       includeDailyUsage: forPanel,
       includeFixedFees: !forPanel || request.includeFixedFees !== false,
@@ -164,10 +196,10 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     if (!meters.length) throw new Error("Unknown meter.");
     if (!connected && meters.some((m) => !m.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
     const range = resolveRange({ view: "custom", from: settlement.from, to: settlement.to }, now(), timeZone);
-    const readings = await Promise.all(meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
+    const readings = await Promise.all(meters.map(meter => meterSeries(meter, range, "settlements:" + settlement.id)));
     const current = now();
     const run = (list, includeDailyUsage = false) => analyze({
-      readings: list, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: current, includeDailyUsage,
+      scope: "settlements:" + settlement.id, readings: list, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: current, includeDailyUsage,
     });
     const fixedFees = settlementFixedFees(meters, config.tariffs, range.start, range.end, timeZone, settlement.kind);
     return settle(settlement, run(readings, true), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })), fixedFees);
@@ -193,8 +225,8 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     if (!meters.length) throw new Error("Unknown meter.");
     if (!connected && meters.some((meter) => !meter.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
     const range = resolveRange({ view: "custom", from: settlement.from, to: settlement.to }, now(), timeZone);
-    const readings = await Promise.all(meters.map(async (meter) => ({ meter, hours: await series(meter.entity, range.start, range.end) })));
-    const run = (items, tariffs = config.tariffs) => analyze({ readings: items, tariffs, holidays: config.holidays, range, timeZone, now: now() });
+    const readings = await Promise.all(meters.map(meter => meterSeries(meter, range, "settlements:" + settlement.id)));
+    const run = (items, tariffs = config.tariffs) => analyze({ scope: "settlements:" + settlement.id, readings: items, tariffs, holidays: config.holidays, range, timeZone, now: now() });
     const simulated = readings.map(({ meter, hours }) => ({ meter: { ...meter, tariffs: [tariff.id] }, hours }));
     const simulationTariffs = [{ ...tariff, validFrom: "", validTo: "" }];
     const kind = settlement.kind ?? "full";
@@ -222,7 +254,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     const rows = [];
     for (const invoice of config.invoices) {
       try {
-        const result = await analysis({ target: invoice.target, view: "custom", from: invoice.from, to: invoice.to });
+        const result = await analysis({ scope: "invoices", documentId: invoice.id, target: invoice.target, view: "custom", from: invoice.from, to: invoice.to });
         rows.push(compareInvoice(invoice, result));
       } catch (error) {
         rows.push({ id: invoice.id, error: error.message });
@@ -367,6 +399,12 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     },
     configure(input) {
       const next = validate(input);
+      for (const meter of next.meters) for (const a of meter.adjustments) {
+        wallMinute(a.from, timeZone);
+        if (a.to) wallMinute(a.to, timeZone);
+        else if (!tariffFor(next.tariffs, meter.tariffs, a.from.slice(0,10))?.zones.some(z => z.name === a.zone))
+          throw new Error(meter.name + " · " + a.from + " · " + a.zone + " — invalid tariff zone");
+      }
       return enqueue(async () => {
         await persist(next);
         config = next;
@@ -436,7 +474,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       return { connected, widgetsAdminOnly: config.widgetsAdminOnly, currency: config.currency, targets: await overview() };
     },
     async widgetAnalysis(request) {
-      const result = await analysis(request);
+      const { corrections, ...result } = await analysis({ ...request, scope: "analysis" });
       return { ...result, widgetsAdminOnly: config.widgetsAdminOnly };
     },
     async loaded() {

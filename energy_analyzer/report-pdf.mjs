@@ -252,27 +252,48 @@ export function settlementPdf(report, { language = "en", currency = "PLN", creat
     c.y += 6;
     c.text(M, c.y, t("timeline"), { size: 11, bold: true });
     c.y += 10;
-    const top = c.y, max = Math.max(0.001, ...report.buckets.map((b) => b.meters.reduce((a, v) => a + v, 0)));
+    const extent = sign => Math.max(0,...report.buckets.map(b=>b.meters.reduce((sum,v)=>sum+Math.max(0,sign*v),0)));
+    const top = c.y, max = Math.max(.001,extent(1)), min = -extent(-1);
+    const zero = top + height * max / (max-min);
     const chartX = M + 34, chartW = W - M - chartX, step = chartW / report.buckets.length, bw = Math.max(1, step * 0.72);
     for (const k of [0, 0.5, 1]) {
       const y = top + height - k * height;
       c.line(chartX, y, W - M, y, k ? "#e4e8ec" : "#9aa7b1");
-      c.text(chartX - 4, y + 3, number(language, max * k, max * k >= 10 ? 0 : 1), { size: 6.5, color: "#7b8791", align: "right" });
+      c.text(chartX - 4, y + 3, number(language, min+(max-min)*k, max * k >= 10 ? 0 : 1), { size: 6.5, color: "#7b8791", align: "right" });
     }
     c.text(M, top - 2, "kWh", { size: 6.5, color: "#7b8791" });
     const every = Math.ceil(report.buckets.length / 16);
     report.buckets.forEach((b, i) => {
-      let y = top + height;
+      let y = zero, bottom = zero;
       b.meters.forEach((v, j) => {
-        const h = (v / max) * height;
-        c.rect(chartX + i * step + (step - bw) / 2, y - h, bw, h, colorOf(j));
-        y -= h;
+        const h = Math.abs(v) / (max-min) * height;
+        c.rect(chartX + i * step + (step - bw) / 2, v<0 ? bottom : y - h, bw, h, colorOf(j));
+        if(v<0) bottom+=h; else y -= h;
       });
       if (i % every === 0) c.text(chartX + i * step + step / 2, top + height + 9, b.label, { size: 6, color: "#7b8791", align: "center" });
     });
     c.y = top + height + 22;
   }
 
+  if (report.adjusted) {
+    const stamp = new Intl.DateTimeFormat(language,{timeZone:report.adjusted.timeZone,dateStyle:"short",timeStyle:"short"});
+    c.ensure(64);
+    c.text(M,c.y,t("appliedCorrections"),{size:11,bold:true});
+    c.y+=15;
+    for (const rule of report.adjusted.corrections) {
+      const cost = report.kind==="seller" ? rule.seller : report.kind==="operator" ? rule.operator : rule.seller+rule.operator;
+      const interval = stamp.format(rule.start)+(rule.to?" – "+stamp.format(rule.end):"");
+      c.ensure(48);
+      c.paragraph(rule.name+" · "+rule.meter+" · "+interval);
+      c.paragraph(rule.zones.map(z=>(z.name||t("noTariff"))+" "+kwh(z.kwh,3)).join(" · ")+
+        "  /  "+t("total")+" "+(rule.estimated?"~ ":"")+kwh(rule.kwh,3)+" · "+t("correctionImpact")+" "+cash(cost)+
+        (rule.overlap?" · "+t("alreadyExcluded"):!rule.zones.length?" · "+t("noReadings"):""));
+    }
+    const changes = report.adjusted.buckets.flatMap(b=>b.changes??[]);
+    const sum = key => number(language,changes.reduce((n,r)=>n+r[key],0),3)+" kWh";
+    c.paragraph(t("excludedKwh")+" "+sum("excluded")+" · "+t("adjustEnergy")+" "+sum("adjustment"));
+    if(changes.some(x=>x.estimated)) c.paragraph(t("prorated"));
+  }
   if (report.coverage < 0.98) c.paragraph(t("coverage", number(language, report.coverage * 100, 0) + " %"), { color: "#b36b00" });
   c.paragraph(t("reportNote"));
   if (report.note) c.paragraph(report.note, { color: "#38444d" });

@@ -1,3 +1,4 @@
+import { pdfText } from "./pdf.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRuntime, VERSION } from "./runtime.mjs";
@@ -297,4 +298,109 @@ test("settlement tariff simulation recalculates readings without changing config
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/settlement-simulation`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settlement: "s1", tariff: "alternative" }) });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), result);
+});
+
+test("named exclusions merge per meter and scoped signed corrections reach invoices, sums and settlements", async () => {
+  const { runtime } = memoryRuntime();
+  await runtime.start();
+  const scopes = ["analysis","invoices","settlements"];
+  const date = "2026-03-19", range = { from: date, to: date };
+  const corrections = [
+    { name:"Away", from:date+"T12:30", to:date+"T18:30", scopes },
+    { name:"Overlap", from:date+"T14:00", to:date+"T16:30", scopes },
+    { name:"Extra", from:date+"T14:00", zone:"All", kwh:2, scopes },
+    { name:"Deduct", from:date+"T15:00", zone:"All", kwh:-1.25, scopes:["analysis"] },
+  ];
+  const source = { ...config, meters:[{...config.meters[0],adjustments:corrections},config.meters[1]],
+    invoices:[{ id:"inv", target:"ab", ...range, zones:{ All:50 },amount:70 }],
+    settlements:[{id:"s",...range,meters:["a","b"],zones:[{name:"All",kwh:50}],amount:70}] };
+  await runtime.configure(source);
+  const request = { ...range, target:"ab", view:"custom" };
+  const r = await runtime.analysis(request);
+  assert.equal(r.totals.kwh,42.75);
+  assert.equal(r.totals.variableCost,42.75);
+  assert.equal(r.totals.fees,2);
+  assert.equal(r.dailyUsage.total.average,42.75);
+  assert.deepEqual(r.meterBreakdown.map(m=>m.kwh),[18.75,24]);
+  assert.equal(r.buckets.filter(b=>b.changes).length,7);
+  assert.equal(r.buckets[12].changes[0].estimated,true);
+  assert.equal(r.buckets[18].total,1.5);
+  assert.equal(r.buckets[15].total,-.25);
+  assert.equal((await runtime.analysis(request)).totals.kwh,42.75);
+  const [inv]=await runtime.invoices(), [bill]=await runtime.settlements();
+  assert.equal(inv.measuredKwh,44);
+  assert.equal(inv.invoicedKwh,50);
+  assert.equal(inv.estimated,46);
+  assert.equal(bill.totals.measured,44);
+  assert.equal(bill.totals.cost,44);
+  assert.equal(bill.totals.unexplained,6);
+  assert.deepEqual(bill.meters.map(m=>m.kwh),[20,24]);
+  assert.deepEqual(inv.adjusted.buckets,bill.adjusted.buckets);
+  assert.equal(JSON.stringify(await runtime.widgetAnalysis(request)).includes("Away"),false);
+  assert.deepEqual(r.corrections.map(c=>[c.name,c.kwh]),[["Away",-6],["Overlap",0],["Extra",2],["Deduct",-1.25]]);
+  assert.equal(r.corrections[1].overlap,true);
+  assert.equal(r.corrections[0].zones[0].kwh,-6);
+  assert.equal(r.corrections[0].seller,-6);
+  assert.deepEqual(bill.adjusted.corrections.map(c=>c.name),["Away","Overlap","Extra"]);
+  const snapshot=await runtime.saveReport({settlement:"s", language:"pl"});
+  const {pdf}=await runtime.reportPdf(snapshot.id);
+  const text=pdfText(pdf).flat().map(line=>line.map(c=>c.text).join(" ")).join("\n");
+  for (const name of ["Away","Extra","Overlap","12:30","18:30"]) assert.ok(text.includes(name),name);
+  assert.ok(!text.includes("Deduct"));
+  const backup=runtime.backup();
+  await runtime.configure(config);
+  assert.equal((await runtime.analysis(request)).totals.kwh,48);
+  await runtime.restore(backup);
+  assert.equal((await runtime.analysis(request)).totals.kwh,42.75);
+});
+
+test("boundary uses five-minute changes instead of assuming constant load", async () => {
+  const ha=fakeHa(), original=ha.call.bind(ha);
+  ha.call=async (type,data)=>{
+    if(data?.period!=="5minute") return original(type,data);
+    return {"sensor.a":Array.from({length:12},(_,i)=>({start:Date.parse(data.start_time)+i*300000,change:i===9?1:0}))};
+  };
+  const {runtime}=memoryRuntime(ha);
+  await runtime.start();
+  const date="2026-03-10";
+  const rule={name:"Charging",from:date+"T12:30",to:date+"T13:00",scopes:["analysis"]};
+  await runtime.configure({...config,meters:[{...config.meters[0],adjustments:[rule]},config.meters[1]]});
+  const result=await runtime.analysis({target:"a",view:"custom",from:date,to:date});
+  assert.equal(result.totals.kwh,23);
+  assert.equal(result.buckets[12].changes[0].excluded,1);
+  assert.ok(!result.buckets[12].changes[0].estimated);
+  assert.equal((await runtime.analysis({target:"a",view:"custom",from:date,to:date,scope:"invoices"})).totals.kwh,24);
+});
+
+test("invalid intervals, spring clock gaps and invalid zones do not replace saved configuration",async()=>{
+  const {runtime}=memoryRuntime();
+  await runtime.start();
+  await runtime.configure(config);
+  const before=runtime.config();
+  for(const entry of [
+    {from:"2026-03-29T02:30",to:"2026-03-29T04:30"},
+    {from:"2026-03-10T02:30",to:"2026-03-10T02:30"},
+    {from:"2026-02-31T02:30",to:"2026-03-02T03:30"},
+    {from:"2026-03-10T02:30",zone:"other",kwh:1},
+    {from:"2026-03-10T02:30",zone:"All",kwh:0},
+  ]){
+    assert.throws(()=>runtime.configure({...config,meters:[{...config.meters[0],adjustments:[{...entry,name:"X",scopes:["analysis"]}]},config.meters[1]]}));
+    assert.equal(runtime.config(),before);
+  }
+});
+
+test("one invoice and one settlement can be adjusted without changing other documents for the same dates",async()=>{
+  const {runtime}=memoryRuntime();
+  await runtime.start();
+  const period={from:"2026-03-10",to:"2026-03-10"};
+  const rule={name:"Away",from:"2026-03-10T00:00",to:"2026-03-11T00:00",scopes:["invoices:v1","settlements:s1"]};
+  const source={...config,meters:[{...config.meters[0],adjustments:[rule]},config.meters[1]],
+    invoices:["v1","v2"].map(id=>({id,...period,target:"a",zones:{All:24}})),
+    settlements:["s1","s2"].map(id=>({id,...period,meters:["a","b"],zones:[{name:"All",kwh:48}]}))};
+  await runtime.configure(source);
+  assert.deepEqual((await runtime.invoices()).map(v=>v.measuredKwh),[0,24]);
+  assert.deepEqual((await runtime.settlements()).map(s=>s.totals.measured),[24,48]);
+  assert.equal((await runtime.analysis({...period,target:"a",view:"custom"})).totals.kwh,24);
+  await runtime.configure({...source,invoices:[],settlements:[]});
+  assert.deepEqual(runtime.config().meters[0].adjustments,[]);
 });

@@ -244,3 +244,24 @@ table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
   .settlement-layout.with-pdf .settlement-content, .settlement-layout.with-pdf .pdf-comparison { max-height: 80vh; overflow-y: auto; }
   .settlement-layout.with-pdf .pdf-comparison { margin: 0; }
 }
+
+.adjustments details,.audit{margin-top:.8rem}
+.adjustments summary,.audit summary{cursor:pointer;color:var(--accent);font-weight:600}
+.adjustments .adjustment{padding:.75rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.adjustment-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:.75rem}
+.adjustment-fields input{width:100%;min-width:0}
+.audit .scroll{margin-top:.7rem;max-height:21rem}
+.audit table{white-space:nowrap}
+.scope-row{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin:.45rem 0}
+.scope-row label{min-width:8rem}
+.scope-row select{flex:1 1 190px;max-width:100%}
+#result{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+.ea-chart [data-energy-bar]{cursor:pointer}
+.ea-chart [data-energy-bar]:hover,.ea-chart [data-energy-bar].selected{fill:var(--accent);fill-opacity:.12}
+.bar-readout{font-size:.875rem;line-height:1.55;background:var(--bg);border-radius:8px;margin-top:.7rem;padding:.55rem .75rem;overflow-wrap:anywhere}
+.applied{margin:.85rem 0;min-width:0}
+.applied .adjustment{padding:.75rem 0;border-top:1px solid var(--line);line-height:1.55;overflow-wrap:anywhere}
+.applied .impact{text-align:right;font-variant-numeric:tabular-nums}
+.correction-totals{background:var(--bg);padding:.75rem;border-radius:10px;font-size:.9rem}
+.correction-totals b{display:block;margin-top:.25rem;font-size:1rem}
+.ea-chart:focus:not(:focus-visible){outline:none}

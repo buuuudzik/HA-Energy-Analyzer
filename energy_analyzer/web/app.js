@@ -107,6 +107,32 @@ function render() {
   $$("header [data-tab]").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; location.hash = state.tab; render(); }));
   const main = $("main");
   ({ analysis: renderAnalysis, meters: renderMeters, tariffs: renderTariffs, invoices: renderInvoices, settlements: renderSettlements, settings: renderSettings })[state.tab](main);
+  adjustmentsPanel(main);
+  for (const chart of $$(".chart",main)) {
+    const bars = $$("[data-energy-bar]",chart);
+    if (!bars.length) continue;
+    const hint = document.createElement("div");
+    hint.className = "bar-readout";
+    hint.setAttribute("aria-live","polite");
+    hint.textContent = t("selectBar");
+    chart.append(hint);
+    const select = bar => {
+      for (const other of bars) other.classList.toggle("selected",other===bar);
+      hint.textContent = $("title",bar).textContent.split("\n").join("  ·  ");
+    };
+    const svg = $("svg",chart);
+    svg.setAttribute("tabindex","0");
+    svg.addEventListener("click",event=>{
+      const bar=event.target.closest("[data-energy-bar]");
+      if (bar) select(bar);
+    });
+    svg.addEventListener("keydown",event=>{
+      if(!["ArrowRight","ArrowLeft"].includes(event.key)) return;
+      event.preventDefault();
+      const index=bars.findIndex(bar=>bar.classList.contains("selected"));
+      select(bars[Math.max(0,Math.min(bars.length-1,index+(event.key==="ArrowRight"?1:-1)))]);
+    });
+  }
 }
 
 const chartWidth = () => Math.min(1100, ($("main").clientWidth || 720) - 34);
@@ -231,7 +257,7 @@ function analysisBody(a) {
   const total = a.totals.kwh;
   const fixedFees = state.includeFixedFees;
   const fixedFeeLabel = `${t("fixedFeeTotal")}${fixedFees ? "" : ` (${t("excludedFromTotal")})`}`;
-  const zones = a.zones.filter((z) => z.kwh > 0 || a.zones.length <= 4);
+  const zones = a.zones.filter((z) => z.kwh !== 0 || a.zones.length <= 4);
   const measured = a.measuredUntil && a.measuredUntil < a.end
     ? new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: a.timeZone }).format(new Date(a.measuredUntil)) : "";
   return `${a.missing?.length ? `<p class="card warn">${icon("alert")}${esc(t("missingData", a.missing.join(", ")))}</p>` : ""}
@@ -246,6 +272,7 @@ function analysisBody(a) {
   </section>
   <section class="card chart">${chartSvg(a, lang, { width: chartWidth(), height: chartWidth() < 500 ? 200 : 240 })}
     <div class="legend">${zones.map((z) => `<span><i style="background:${esc(z.color)}"></i>${esc(zoneName(lang, z.name))}</span>`).join("")}</div></section>
+  ${audit(a)}
   ${a.dailyUsage ? dailyUsageCard(a.dailyUsage) : ""}
   <section class="card"><div class="scroll"><table class="zones analysis-costs" aria-describedby="average-rate-hint"><thead><tr>
     <th scope="col">${t("zone")}</th><th scope="col">kWh</th><th scope="col">${t("share")}</th>
@@ -378,6 +405,7 @@ function meterDialog(meter) {
     async (form) => {
       const next = clone(data.config);
       const item = {
+        adjustments: meter?.adjustments ?? [],
         id: meter?.id ?? slug(form.name.value, allIds()),
         name: form.name.value,
         entity: form.entity.value.trim(),
@@ -646,6 +674,143 @@ function zonesFor(targetId, key) {
   return [...names].map(([name, color]) => ({ name, color }));
 }
 
+// Corrections follow the physical meter, including when it belongs to a sum.
+const scopes = ["analysis", "invoices", "settlements"];
+function scopeLabel(scope) {
+  const [type,id] = scope.split(":");
+  if (!id) return t(type);
+  const doc = data.config[type].find(d=>d.id===id);
+  return t(type)+" · "+esc(doc?.number || id);
+}
+function adjustmentsPanel(main) {
+  if (!scopes.includes(state.tab) || !data.config.meters.length) return;
+  const target = state.tab === "analysis" ? state.target : state.tab === "invoices" ? state.invoiceFilter : "";
+  const sum = data.config.sums.find(s => s.id === target);
+  const meters = data.config.meters.filter(m => !target || (sum ? sum.meters.includes(m.id) : m.id === target));
+  if (!meters.length) return;
+  const list = meters.flatMap(m => (m.adjustments ?? []).map((a,i) => ({ m, a, i })))
+    .sort((a,b) => b.a.from.localeCompare(a.a.from));
+  const when = v => day(lang, v.slice(0,10)) + " " + v.slice(11);
+  const node = document.createElement("section");
+  node.className = "card adjustments";
+  node.innerHTML = `<div class="row between"><strong>${t("corrections")}</strong>
+    <div class="row"><button data-exclude>${icon("plus")}${t("excludeRange")}</button>
+    <button data-kwh>${icon("plus")}${t("adjustEnergy")}</button></div></div>
+    ${list.length ? `<details ${state.showAdjustments ? "open" : ""}><summary>${t("corrections")} · ${list.length}</summary>
+      ${list.map(({m,a},i) => `<div class="row between adjustment">
+        <div><b>${esc(a.name)}</b> · ${esc(m.name)}
+        <div>${when(a.from)} ${a.to ? " – " + when(a.to) : " · " + esc(a.zone) + " · " + signed(a.kwh) + " kWh"}</div>
+        <small class="muted">${a.scopes.map(scopeLabel).join(" · ")}</small></div>
+        <div class="row"><button data-change="${i}" aria-label="${t("edit")}">${icon("edit")}</button>
+        <button data-remove="${i}" aria-label="${t("delete")}">${icon("trash")}</button></div></div>`).join("")}</details>` : ""}`;
+  main.firstElementChild.after(node);
+  const details = $("details",node);
+  if (details) details.ontoggle = () => { if (details.isConnected) state.showAdjustments = details.open; };
+  $("[data-exclude]",node).onclick = () => adjustmentDialog(meters,true);
+  $("[data-kwh]",node).onclick = () => adjustmentDialog(meters,false);
+  $$("[data-change]",node).forEach(b=>b.onclick=()=>{
+    const item=list[b.dataset.change];
+    adjustmentDialog(meters,!!item.a.to,item);
+  });
+  $$("[data-remove]",node).forEach(b=>b.onclick=async()=>{
+    const {m,a,i}=list[b.dataset.remove];
+    if (!confirmDelete(a.name)) return;
+    const next=clone(data.config);
+    next.meters.find(x=>x.id===m.id).adjustments.splice(i,1);
+    try { await saveConfig(next); } catch(error) { toast(error.message,true); }
+  });
+}
+
+function adjustmentDialog(meters,exclude,item) {
+  const a=item?.a;
+  const date=state.tab==="analysis" && state.analysis?.to && state.analysis.to<data.today ? state.analysis.to : data.today;
+  const start=a?.from ?? date+"T00:00";
+  const [year,month,d]=splitKey(date);
+  const end=a?.to ?? dateKey(year,month,d+1)+"T00:00";
+  const form=dialog(t(exclude?"excludeRange":"adjustEnergy"),`
+    <label>${t("name")}<input name="reason" required maxlength="100" value="${esc(a?.name)}"></label>
+    <label>${t("meter")}<select name="source">${meters.map(m=>`<option value="${esc(m.id)}" ${item?.m.id===m.id?"selected":""}>${esc(m.name)}</option>`).join("")}</select></label>
+    <div class="adjustment-fields"><label>${t(exclude?"from":"adjustAt")}<input required type="datetime-local" name="startAt" value="${start}"></label>
+    ${exclude?`<label>${t("to")}<input required type="datetime-local" name="endAt" value="${end}"></label>`:
+      `<label>${t("zone")}<select required name="zone"></select></label>`}</div>
+    ${exclude?"":`<label>${t("adjustEnergy")} (± kWh)<input required type="number" step="any" min="-10000000" max="10000000" name="delta" value="${a?.kwh??""}" placeholder="−2,5 / 5"></label>`}
+    <p class="hint">${esc(data.timeZone)} · ${t(exclude?"excludeHelp":"deltaHelp")}</p>
+    <fieldset><legend>${t("applyIn")}</legend>${scopes.map(s=>`
+      <div class="scope-row"><label class="inline"><input name="scope" type="checkbox" value="${s}"
+        ${!a || a.scopes.some(k=>k.split(":")[0]===s)?"checked":""}>${t(s)}</label>
+        ${s==="analysis"?"":`<select aria-label="${t(s)}" data-scope="${s}"></select>`}</div>`).join("")}</fieldset>
+    <p class="hint">${t("correctionHelp")}</p>`, async f=>{
+    const checked=$$("[name=scope]:checked",f).map(el=>$('[data-scope="'+el.value+'"]',f)?.value || el.value);
+    if(!checked.length) throw new Error(t("applyIn"));
+    if(exclude && f.endAt.value<=f.startAt.value) throw new Error(t("invalidInterval"));
+    if(!exclude && !f.delta.valueAsNumber) throw new Error(t("nonzero"));
+    const next=clone(data.config);
+    if(item) next.meters.find(m=>m.id===item.m.id).adjustments.splice(item.i,1);
+    const meter=next.meters.find(m=>m.id===f.source.value);
+    (meter.adjustments??=[]).push({name:f.reason.value,from:f.startAt.value,scopes:checked,
+      ...(exclude?{to:f.endAt.value}:{zone:f.zone.value,kwh:f.delta.valueAsNumber})});
+    state.showAdjustments=true;
+    await saveConfig(next);
+  });
+  const updateDocuments=()=>{
+    const source=form.source.value;
+    for(const select of $$("[data-scope]",form)){
+      const type=select.dataset.scope;
+      const selected=select.value || a?.scopes.find(k=>k.startsWith(type+":"));
+      const docs=data.config[type].filter(doc=>type==="settlements" ? doc.meters.includes(source) :
+        doc.target===source || data.config.sums.some(s=>s.id===doc.target && s.meters.includes(source)));
+      const unavailable=selected?.includes(":") && !docs.some(doc=>selected===type+":"+doc.id);
+      if(unavailable) $('input[value="'+type+'"]',form).checked=false;
+      select.hidden=!docs.length;
+      select.disabled=!$('input[value="'+type+'"]',form).checked;
+      select.innerHTML=`<option value="${type}">${t("allDocuments")}</option>`+
+        docs.map(doc=>`<option value="${type}:${doc.id}" ${selected===type+":"+doc.id?"selected":""}>${esc(doc.number || doc.id)} · ${day(lang,doc.from)} – ${day(lang,doc.to)}</option>`).join("");
+    }
+  };
+  form.source.addEventListener("change",updateDocuments);
+  $$("[name=scope]",form).forEach(box=>box.onchange=updateDocuments);
+  updateDocuments();
+  if(!exclude){
+    const refresh=()=>{
+      const selected=form.zone.value || a?.zone;
+      const zones=zonesFor(form.source.value,form.startAt.value.slice(0,10));
+      form.zone.innerHTML=zones.map(z=>`<option ${selected===z.name?"selected":""}>${esc(z.name)}</option>`).join("") ||
+        `<option value="">${t("noTariff")}</option>`;
+    };
+    form.startAt.onchange=form.source.onchange=refresh;
+    refresh();
+  }
+}
+
+const signed = n => (n>0?"+":"")+number(lang,n,3);
+function audit(a, showChart=false) {
+  if(!a?.corrections?.length) return "";
+  const stamp = new Intl.DateTimeFormat(lang,{timeZone:a.timeZone,dateStyle:"short",timeStyle:"short"});
+  const effect = c => a.kind==="seller" ? c.seller : a.kind==="operator" ? c.operator : c.seller+c.operator;
+  const total = a.corrections.reduce((sum,c)=>sum+c.kwh,0);
+  const cost = a.corrections.reduce((sum,c)=>sum+effect(c),0);
+  const after = a.totals?.kwh ?? a.zones.reduce((sum,z)=>sum+z.kwh,0);
+  const changes=a.buckets.flatMap(b=>(b.changes??[]).map(c=>({...c,label:b.detailLabel??b.label,after:b.kwh[c.zone]??0})));
+  const sum=k=>changes.reduce((n,c)=>n+c[k],0);
+  return `<section class="applied ${showChart?"":"card"}">
+    <h3>${icon("meters")}${t("appliedCorrections")} · ${a.corrections.length}</h3>
+    ${a.corrections.map(c=>`<div class="adjustment row between">
+      <div><b>${esc(c.name)}</b> · ${esc(c.meter)}
+        <div class="muted small">${stamp.format(c.start)}${c.to?" – "+stamp.format(c.end):""}</div>
+        <div class="row small">${c.zones.map(z=>`<span>${esc(zoneName(lang,z.name))} ${signed(z.kwh)} kWh</span>`).join("")}
+          ${c.overlap?`<span class="muted">${t("alreadyExcluded")}</span>`:!c.zones.length?t("noReadings"):""}</div></div>
+      <div class="impact"><b>${c.estimated?"≈ ":""}${signed(c.kwh)} kWh</b><div>${money(lang,effect(c),cur())}</div></div>
+    </div>`).join("")}
+    <div class="row between correction-totals"><span>${t("rawEnergy")} <b>${number(lang,after-total,3)} kWh</b></span>
+      <span>${t("adjustEnergy")} <b>${signed(total)} kWh</b></span><span>${t("includedKwh")} <b>${number(lang,after,3)} kWh</b></span>
+      <span>${t("correctionImpact")} <b>${money(lang,cost,cur())}</b></span></div>
+    <details class="audit"><summary>◆ ${t("excludedKwh")} ${number(lang,sum("excluded"),3)} kWh · ${t("adjustEnergy")} ${signed(sum("adjustment"))} kWh</summary>
+    ${showChart?`<div class="chart">${chartSvg(a,lang,{width:chartWidth()})}<div class="legend">${a.zones.map(z=>`<span><i style="background:${esc(z.color)}"></i>${esc(zoneName(lang,z.name))}</span>`).join("")}</div></div>`:""}
+    <div class="scroll"><table class="zones"><thead><tr><th>kWh</th><th>${t("zone")}</th><th>${t("rawEnergy")}</th><th>${t("excludedKwh")}</th><th>± kWh</th><th>${t("includedKwh")}</th></tr></thead><tbody>
+    ${changes.map(c=>`<tr><td>${esc(c.label)}</td><td>${esc(zoneName(lang,c.zone))}</td><td>${number(lang,c.after+c.excluded-c.adjustment,3)}</td><td>${c.estimated?"≈ ":""}${number(lang,c.excluded,3)}</td><td>${signed(c.adjustment)}</td><td><b>${number(lang,c.after,3)}</b></td></tr>`).join("")}
+    </tbody></table></div></details>${changes.some(c=>c.estimated)?`<p class="hint">≈ ${t("prorated")}</p>`:""}</section>`;
+}
+
 function renderInvoices(main) {
   const c = data.config;
   const filter = state.invoiceFilter;
@@ -685,6 +850,7 @@ function renderInvoices(main) {
         <tr class="sum"><td>kWh</td><td>${number(lang, cmp.invoicedKwh, 1)}</td><td>${number(lang, cmp.measuredKwh, 1)}</td><td>${diff(cmp.kwhDifference, "kWh")}</td></tr>
         <tr class="sum"><td>${t("totalCost")}</td><td>${cmp.amount == null ? "—" : money(lang, cmp.amount, c.currency)}</td><td>${money(lang, cmp.estimated, c.currency)} <small class="muted">(${t("estimated")})</small></td><td>${diff(cmp.amountDifference)}</td></tr></tbody></table>
         ${cmp.coverage < 0.98 ? `<p class="warn small">${icon("alert")}${t("coverage", number(lang, cmp.coverage * 100, 0) + " %")}</p>` : ""}`}
+      ${audit(cmp?.adjusted,true)}
       ${v.lines.length ? `<details class="invoice-lines"><summary>${t("lines")} (${v.lines.length}) · <span class="${differ ? "down" : "up"}">${differ ? t("ratesDiffer", differ) : t("ratesMatch")}</span></summary>
         <div class="scroll"><table class="zones"><thead><tr><th>${t("name")}</th><th>${t("zone")}</th><th>${t("quantity")}</th><th>${t("netPrice")}</th><th>${t("tariffRate")}${tariff ? ` <small class="muted">${esc(tariff.name)}</small>` : ""}</th><th>${t("gross")}</th></tr></thead><tbody>${lineRows}</tbody></table></div>
         ${tariff && differ ? `<button type="button" data-apply="${esc(v.id)}">${icon("tariffs")}${t("applyRates")}</button>` : ""}</details>` : ""}
@@ -884,7 +1050,7 @@ function invoiceDialog(invoice) {
     const id = ++request, hint = $(".measured", form);
     if (!form.from.value || !form.to.value || form.to.value < form.from.value) return (hint.textContent = "");
     try {
-      const a = await api("api/analysis", { method: "POST", body: JSON.stringify({ target: form.target.value, view: "custom", from: form.from.value, to: form.to.value }) });
+      const a = await api("api/analysis", { method: "POST", body: JSON.stringify({ scope:"invoices", documentId:invoice?.id, target: form.target.value, view: "custom", from: form.from.value, to: form.to.value }) });
       if (id !== request) return;
       for (const input of $$("[name=kwh]", form)) {
         const z = a.zones.find((x) => x.name === input.dataset.zone);
@@ -1027,6 +1193,7 @@ function renderSettlements(main) {
       <button class="ghost icon-only" data-edit="${esc(s.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del="${esc(s.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p class="muted small">${icon("meters")}${t("subMeters")}: ${s.meters.map((m) => esc(meterName(m))).join(", ")}</p>
+      ${audit(r?.adjusted,true)}
       ${!r ? `<p class="muted">${t("loading")}</p>` : r.error ? `<p class="error">${esc(r.error)}</p>` : `
       <div class="grid summary">
         <div class="stat"><small>${t("invoiced")}</small><strong>${number(lang, tot.invoiced, 0)} <span>kWh</span></strong>${tot.production ? `<small class="muted">${t("billedNet")} ${number(lang, tot.billed, 0)} kWh</small>` : ""}</div>
@@ -1198,7 +1365,7 @@ function settlementDialog(settlement) {
     const id = ++request, hint = $(".measured", form), meters = selected();
     if (!meters.length || !form.from.value || !form.to.value || form.to.value < form.from.value) return (hint.textContent = "");
     try {
-      const results = await Promise.all(meters.map((target) => api("api/analysis", { method: "POST", body: JSON.stringify({ target, view: "custom", from: form.from.value, to: form.to.value }) })));
+      const results = await Promise.all(meters.map((target) => api("api/analysis", { method: "POST", body: JSON.stringify({ scope:"settlements", documentId:settlement?.id, target, view: "custom", from: form.from.value, to: form.to.value }) })));
       if (id !== request) return;
       const zones = new Map();
       for (const a of results) for (const z of a.zones) zones.set(z.name, (zones.get(z.name) ?? 0) + z.kwh);

@@ -111,6 +111,25 @@ function tariff(t, index) {
   };
 }
 
+function adjustment(a) {
+  const minute = value => {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ||
+        !Number.isFinite(Date.parse(value + "Z")) || new Date(value + "Z").toISOString().slice(0,16) !== value)
+      fail("Invalid adjustment date/time.");
+    return value;
+  };
+  const scopes = [...new Set(list(a.scopes, "Adjustment scope", 3))];
+  if (!scopes.length || scopes.some(s => typeof s !== "string" || !/^(analysis|(?:invoices|settlements)(?::[a-zA-Z0-9][a-zA-Z0-9_-]{0,39})?)$/.test(s))) fail("Invalid adjustment scope.");
+  const item = { name: text(a.name, "Adjustment name", 100), from: minute(a.from), scopes };
+  if (a.to != null) {
+    if (minute(a.to) <= item.from) fail("Exclusion must end after it starts.");
+    return { ...item, to: a.to };
+  }
+  const kwh = number(a.kwh, "Adjustment kWh", -1e7, 1e7);
+  if (!kwh) fail("Adjustment must be nonzero.");
+  return { ...item, zone: text(a.zone, "Adjustment zone", 40), kwh };
+}
+
 export function validate(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) fail("Configuration must be an object.");
   const base = defaults();
@@ -132,6 +151,7 @@ export function validate(input) {
     name: text(m.name, "Meter name"),
     entity: ENTITY.test(m.entity ?? "") ? m.entity : fail("Meter " + (m.name ?? i + 1) + " needs an energy entity."),
     billingDay: integer(m.billingDay ?? 1, "Billing day", 1, 28),
+    adjustments: list(m.adjustments, "Adjustments", 200).map(adjustment),
     tariffs: list(m.tariffs, "Meter tariffs", 100).filter((t) => tariffIds.has(t)),
   }));
   const meterIds = new Set(config.meters.map((m) => m.id));
@@ -196,6 +216,13 @@ export function validate(input) {
       note: s.note ? text(s.note, label + " note", 300) : "",
     };
   }), "id", "Settlement identifiers").sort((a, b) => b.from.localeCompare(a.from));
+  // Never reuse a document-specific adjustment after deleting its document.
+  const destinations = new Set(["analysis", "invoices", "settlements",
+    ...config.invoices.map(v => "invoices:" + v.id), ...config.settlements.map(s => "settlements:" + s.id)]);
+  for (const meter of config.meters) {
+    for (const a of meter.adjustments) a.scopes = a.scopes.filter(s => destinations.has(s));
+    meter.adjustments = meter.adjustments.filter(a => a.scopes.length);
+  }
   return config;
 }
 

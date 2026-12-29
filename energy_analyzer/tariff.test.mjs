@@ -297,3 +297,24 @@ test("Daily zone statistics count both DST day lengths without extrapolating par
     assert.deepEqual(run(range, end, incomplete), { days: 0, possibleDays: 1, zones: [] });
   }
 });
+
+test("22 September exclusions cross tariff zones while manual kWh use the chosen rate and VAT",()=>{
+  const date="2026-09-22", start=at(2026,9,22),now=start+24*HOUR;
+  const tariff=tariffTemplate("G12","pl",{id:"g12",vat:23});
+  tariff.zones[0].price=2;tariff.zones[1].price=1;
+  tariff.charges=[{name:"Energy transport",by:"operator",price:0.5}];
+  const meter={id:"car",tariffs:["g12"],adjustments:[
+    {from:date+"T12:30",to:date+"T18:30",scopes:["analysis"]},
+    {from:date+"T13:15",zone:tariff.zones[0].name,kwh:3,scopes:["analysis"]},
+    {from:date+"T23:59",zone:tariff.zones[1].name,kwh:-1,scopes:["analysis"]},
+  ]};
+  const hours=Array.from({length:24},(_,i)=>({t:start+i*HOUR,kwh:1}));
+  const r=analyze({readings:[{meter,hours}],tariffs:[tariff],holidays:{country:"none",custom:[]},
+    range:resolveRange({view:"custom",from:date,to:date},now,TZ),timeZone:TZ,now});
+  assert.equal(r.totals.kwh,20);
+  assert.equal(r.buckets[13].kwh[tariff.zones[0].name],3);
+  assert.equal(r.buckets[13].kwh[tariff.zones[1].name],0);
+  assert.equal(r.totals.charges,12.3);
+  assert.equal(r.totals.energyCost,Math.round((r.zones[0].kwh*2+r.zones[1].kwh)*123)/100);
+  assert.equal(r.buckets[23].total,0);
+});

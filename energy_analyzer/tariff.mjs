@@ -179,7 +179,8 @@ function bucketList(range, timeZone) {
   if (range.bucket === "hour") {
     for (let t = range.start; t < range.end; t += HOUR) {
       const p = parts(t, timeZone);
-      list.push({ key: String(t), start: t, label: String(p.hour).padStart(2, "0") + ":00" });
+      const label = String(p.hour).padStart(2, "0") + ":00";
+      list.push({ key: String(t), start: t, label, detailLabel: dateKey(p.year,p.month,p.day)+" "+label });
     }
     return list;
   }
@@ -294,12 +295,78 @@ function dailySummary(days, meterCount, zones) {
   };
 }
 
-// readings: [{meter, hours: [{t, kwh}]}]. Prices are net; costs include the tariff VAT.
-// Fixed fees accrue per hour until `now`.
-export function analyze({ readings, tariffs, holidays, range, timeZone, now, includeMeterBreakdown = false, includeDailyUsage = false, includeFixedFees = true }) {
+// Exclusions cover [from, to). Merge before prorating so overlapping trips
+// never subtract the same sample twice. Keep the recorder cache immutable.
+export function wallMinute(value, timeZone) {
+  const [year, month, day, hour, minute] = value.split(/[-T:]/).map(Number);
+  const ms = localTime(year, month, day, hour, timeZone) + minute * 60000;
+  const p = parts(ms, timeZone);
+  if (p.year !== year || p.month !== month || p.day !== day || p.hour !== hour || p.minute !== minute)
+    throw new Error("Invalid local time: " + value + " (" + timeZone + ")");
+  return ms;
+}
+
+export function appliesTo(rule, scope) {
+  return rule.scopes.includes(scope) || rule.scopes.includes(scope.split(":")[0]);
+}
+
+function adjustedHours(meter, hours, range, until, timeZone, scope, items) {
+  const rules = meter.adjustments?.filter(a => appliesTo(a, scope)) ?? [];
+  if (!rules.length) return hours;
+  const intervals = [], manual = [];
+  for (const a of rules) {
+    const start = wallMinute(a.from, timeZone);
+    if (start >= until) continue;
+    const end = a.to ? wallMinute(a.to, timeZone) : start;
+    if (a.to ? end <= range.start : start < range.start) continue;
+    const item = {
+      name: a.name, meter: meter.name, from: a.from, to: a.to,
+      start: Math.max(range.start,start), end: Math.min(until,end),
+      kwh: 0, seller: 0, operator: 0, zones: [],
+    };
+    items.push(item);
+    if (a.to) intervals.push({ start, end, item });
+    else manual.push({ t: start, kwh: a.kwh, manualZone: a.zone, effects: [{item, delta:a.kwh}] });
+  }
+  const merged = [];
+  for (const span of intervals.sort((a,b) => a.start-b.start)) {
+    const last = merged.at(-1);
+    // Give the shared part to the first exclusion in chronological order.
+    if (last && last.end > span.start) {
+      span.item.overlap = true;
+      span.start = last.end;
+    }
+    if (span.end > span.start) merged.push(span);
+  }
+  const result = [];
+  for (const row of hours) {
+    const end = Math.min(row.t + HOUR, until);
+    const cuts = merged.filter(i => i.start < end && i.end > row.t);
+    if (!cuts.length || end <= row.t) { result.push(row); continue; }
+    let removed = 0, estimated = false;
+    const effects = [];
+    for (const sample of row.samples ?? [row]) {
+      const stop = row.samples ? sample.t + HOUR / 12 : end;
+      for (const cut of cuts) {
+        const overlap = Math.min(stop, cut.end) - Math.max(sample.t, cut.start);
+        if (overlap <= 0) continue;
+        if (overlap < stop - sample.t) estimated = cut.item.estimated = true;
+        const amount = sample.kwh * overlap / (stop - sample.t);
+        effects.push({item:cut.item, delta:-amount});
+        removed += amount;
+      }
+    }
+    result.push({ ...row, kwh: row.kwh - removed, removed, estimated, effects });
+  }
+  return result.concat(manual);
+}
+
+// Prices are net. Costs include tariff VAT. Fixed fees accrue until now.
+export function analyze({ scope = "analysis", readings, tariffs, holidays, range, timeZone, now, includeMeterBreakdown = false, includeDailyUsage = false, includeFixedFees = true }) {
+  const corrections = [];
   const buckets = bucketList(range, timeZone);
   const index = new Map(buckets.map((b) => [b.key, b]));
-  for (const b of buckets) Object.assign(b, { kwh: {}, total: 0, cost: 0 });
+  for (const b of buckets) Object.assign(b, { kwh: Object.create(null), total: 0, cost: 0 });
   const zones = new Map();
   const zone = (entries, z) => {
     const name = z?.name ?? "";
@@ -331,14 +398,17 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
       for (const tariff of withinRange)
         if (eligible(meter, tariff))
           for (const z of tariff.zones) zone(meterZones, z);
-    for (const { t, kwh: value, complete } of hours) {
+    for (const { t, kwh: value, complete, removed, manualZone, estimated, effects } of adjustedHours(meter, hours, range, until, timeZone, scope, corrections)) {
       if (t < range.start || t >= range.end || !Number.isFinite(value)) continue;
       const p = parts(t, timeZone), key = dateKey(p.year, p.month, p.day);
       const tariff = tariffFor(tariffs, meter.tariffs, key);
-      const z = tariff ? zoneAt(tariff, p, isHoliday(key, holidays)) : undefined;
+      const z = manualZone ? tariff?.zones.find(zone => zone.name === manualZone)
+        : tariff ? zoneAt(tariff, p, isHoliday(key, holidays)) : undefined;
+      if (manualZone && !z) throw new Error(meter.name + " · " + key + " · " + manualZone + " — invalid tariff zone");
       const factor = vatFactor(tariff), entry = zone(zones, z);
       const daily = hoursByDay && days.get(key);
-      if (daily && complete !== false && t % HOUR === 0 && t + HOUR <= now) {
+      if (daily && manualZone) daily.kwh.set(entry.name, (daily.kwh.get(entry.name) ?? 0) + value);
+      if (daily && !manualZone && complete !== false && t % HOUR === 0 && t + HOUR <= now) {
         let seen = hoursByDay.get(key);
         if (!seen) hoursByDay.set(key, seen = new Set());
         if (!seen.has(t)) {
@@ -365,6 +435,19 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
         costNet += amount;
         cost += gross;
       }
+      if (effects) {
+        // Price the delta even for a fully excluded hour with zero remaining kWh.
+        const rates = { seller: (z?.price ?? 0)*factor, operator: 0 };
+        for (const charge of tariff?.charges ?? []) rates[charge.by] += chargePrice(charge,z?.id)*factor;
+        for (const {item,delta} of effects) {
+          let detail = item.zones.find(q=>q.name===entry.name);
+          if (!detail) item.zones.push(detail={name:entry.name,kwh:0});
+          detail.kwh += delta;
+          item.kwh += delta;
+          item.seller += delta*rates.seller;
+          item.operator += delta*rates.operator;
+        }
+      }
       addReading(entry, value, energyGross, costNet, cost);
       entry.seller += seller;
       entry.operator += operator;
@@ -375,10 +458,18 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
       net += costNet;
       energyCost += energyGross;
       kwh += value;
-      latest = Math.max(latest, t + HOUR);
+      if (!manualZone) latest = Math.max(latest, t + HOUR);
       const bucket = index.get(bucketKey(t, range.bucket, timeZone));
       if (bucket) {
-        bucket.kwh[entry.name] = (bucket.kwh[entry.name] ?? 0) + value;
+        bucket.kwh[entry.name] = (Object.hasOwn(bucket.kwh,entry.name) ? bucket.kwh[entry.name] : 0) + value;
+        if (removed != null || manualZone) {
+          const changes = bucket.changes ??= [];
+          let change = changes.find(c => c.zone === entry.name);
+          if (!change) changes.push(change = { zone: entry.name, excluded: 0, adjustment: 0 });
+          change.excluded += removed ?? 0;
+          if (manualZone) change.adjustment += value;
+          if (estimated) change.estimated = true;
+        }
         bucket.total += value;
         bucket.cost += cost;
       }
@@ -419,6 +510,7 @@ export function analyze({ readings, tariffs, holidays, range, timeZone, now, inc
   const result = {
     ...range,
     timeZone,
+    ...(corrections.length && { corrections: corrections.sort((a,b)=>a.start-b.start) }),
     ...(meterBreakdown && { meterBreakdown }),
     ...(days && { dailyUsage: dailySummary(days, readings.length, zones) }),
     zones: [...zones.values()].map(({ name, color, kwh, cost, variableNet, variableGross, seller, operator }) => ({
@@ -475,6 +567,7 @@ export function compareInvoice(invoice, analysis) {
   const amount = invoiceAmount(invoice);
   return {
     id: invoice.id,
+    ...(analysis.corrections?.length && { adjusted: { kind, timeZone: analysis.timeZone, corrections: analysis.corrections, zones: analysis.zones, buckets: analysis.buckets } }),
     kind,
     zones,
     measuredKwh: analysis.totals.kwh,
@@ -554,6 +647,7 @@ export function settle(settlement, combined, parts, tariffFixedFees = null) {
   const keys = combined.buckets.map((b) => b.key);
   return {
     id: settlement.id,
+    ...(combined.corrections?.length && { adjusted: { kind, timeZone: combined.timeZone, corrections: combined.corrections, zones: combined.zones, buckets: combined.buckets } }),
     number: settlement.number,
     issued: settlement.issued,
     kind,
