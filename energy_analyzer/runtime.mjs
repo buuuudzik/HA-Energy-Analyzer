@@ -1,3 +1,4 @@
+import { lookback, dependencies, timeline, filteredHours } from "./filters.mjs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -6,7 +7,7 @@ import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invo
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.3.9";
+export const VERSION = "0.4.0";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -125,12 +126,42 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     return promise;
   }
 
-  // Only ask for short-term statistics at partial-hour boundaries.
-  async function meterSeries(meter, range, scope) {
+  function ruleFor(item) {
+    return config.filters.find(f => f.id === item.filterId)?.rule;
+  }
+  function sources(t) {
+    return [...new Set([...t.meters.map(m => m.entity), ...[...t.meters,t].map(ruleFor).filter(Boolean).flatMap(dependencies)])];
+  }
+  async function historyFor(rule, range) {
+    const start = range.start, end = Math.min(range.end,now());
+    if (start >= end) return [];
+    const key = JSON.stringify([rule,start,range.end]);
+    const hit = cache.get(key);
+    if (hit && now()-hit.at < 60000) return hit.promise;
+    const promise = ha.call("history/history_during_period", {
+      entity_ids:dependencies(rule), start_time:new Date(start - lookback(rule)).toISOString(), end_time:new Date(end).toISOString(),
+      significant_changes_only:false, minimal_response:false, include_start_time_state:true
+    }).then(history => timeline(rule,history,start,end));
+    if (cache.size > 300) cache.delete(cache.keys().next().value);
+    cache.set(key,{at:now(),promise});
+    promise.catch(() => cache.delete(key));
+    return promise;
+  }
+  async function meterSeries(meter, range, scope, sumRule) {
+    const rules = [ruleFor(meter),sumRule].filter(Boolean);
+    const spans = rules.length ? await historyFor({mode:"all",rules},range) : null;
+    const reading = await rawSeries(meter,range,scope,spans);
+    if (!spans) return reading;
+    return {meter, hours:filteredHours(reading.hours,spans,range.end), incomplete:spans.some(s => s.value === null)};
+  }
+  async function rawSeries(meter, range, scope, spans) {
     const hours = await series(meter.entity, range.start, range.end);
-    if (!meter.adjustments?.length || meter.entity.startsWith("demo.")) return { meter, hours };
+    if ((!spans && !meter.adjustments?.length) || meter.entity.startsWith("demo.")) return { meter, hours };
     const boundaries = new Set();
-    for (const a of meter.adjustments) {
+    for (const span of spans ?? []) {
+      if (span.t % HOUR) boundaries.add(Math.floor(span.t/HOUR)*HOUR);
+    }
+    for (const a of meter.adjustments ?? []) {
       if (!a.to || !appliesTo(a, scope)) continue;
       for (const value of [a.from, a.to]) {
         const ms = wallMinute(value, timeZone);
@@ -160,7 +191,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     if (meter) return { id, name: meter.name, kind: "meter", billingDay: meter.billingDay, meters: [meter] };
     const sum = config.sums.find((s) => s.id === id);
     if (sum)
-      return { id, name: sum.name, kind: "sum", billingDay: sum.billingDay, meters: sum.meters.map((m) => config.meters.find((x) => x.id === m)).filter(Boolean) };
+      return { id, name: sum.name, kind: "sum", filterId:sum.filterId, billingDay: sum.billingDay, meters: sum.meters.map((m) => config.meters.find((x) => x.id === m)).filter(Boolean) };
     throw new Error("Unknown meter.");
   }
 
@@ -172,7 +203,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     if (!connected && t.meters.some((m) => !m.entity.startsWith("demo."))) throw new Error("Home Assistant is disconnected");
     const viewScope = ["invoices","settlements"].includes(request.scope) ? request.scope : "analysis";
     const scope = viewScope !== "analysis" && request.documentId ? viewScope + ":" + request.documentId : viewScope;
-    const readings = await Promise.all(t.meters.map(meter => meterSeries(meter, range, scope)));
+    const readings = await Promise.all(t.meters.map(meter => meterSeries(meter, range, scope, ruleFor(t))));
     const result = analyze({
       scope, readings, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: now(),
       includeMeterBreakdown: forPanel && t.kind === "sum",
@@ -187,7 +218,8 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       invoices: config.invoices
         .filter((v) => v.target === t.id && v.from <= result.to && v.to >= result.from)
         .map((v) => ({ id: v.id, number: v.number, kind: v.kind, from: v.from, to: v.to, amount: invoiceAmount(v), kwh: Object.values(v.zones).reduce((a, b) => a + b, 0) })),
-      entities: t.meters.map((m) => m.entity),
+      entities: sources(t),
+      ...(readings.some(r => r.incomplete) && {filterIncomplete:true}),
     };
   }
 
@@ -202,7 +234,9 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       scope: "settlements:" + settlement.id, readings: list, tariffs: config.tariffs, holidays: config.holidays, range, timeZone, now: current, includeDailyUsage,
     });
     const fixedFees = settlementFixedFees(meters, config.tariffs, range.start, range.end, timeZone, settlement.kind);
-    return settle(settlement, run(readings, true), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })), fixedFees);
+    const report = settle(settlement, run(readings, true), readings.map((r) => ({ meter: r.meter, analysis: run([r]) })), fixedFees);
+    if (readings.some(r => r.incomplete)) report.filterIncomplete = true;
+    return report;
   }
 
   async function settlements() {
@@ -255,7 +289,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     for (const invoice of config.invoices) {
       try {
         const result = await analysis({ scope: "invoices", documentId: invoice.id, target: invoice.target, view: "custom", from: invoice.from, to: invoice.to });
-        rows.push(compareInvoice(invoice, result));
+        rows.push({...compareInvoice(invoice, result), ...(result.filterIncomplete && {filterIncomplete:true})});
       } catch (error) {
         rows.push({ id: invoice.id, error: error.message });
       }
@@ -274,6 +308,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
           .then((rows) => new Set(rows.map((r) => r.statistic_id)), () => null);
         entityCache = {
           at: now(),
+          ids: states.map(s => s.entity_id).sort(),
           list: states
             .filter((s) => s.entity_id.startsWith("sensor.") &&
               (s.attributes?.device_class === "energy" || ENERGY_UNITS.includes(s.attributes?.unit_of_measurement)))
@@ -315,7 +350,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
           entities: period.entities,
         });
       } catch (error) {
-        targets.push({ id: item.id, name: item.name, error: error.message, entities: target(item.id).meters.map((m) => m.entity) });
+        targets.push({ id: item.id, name: item.name, error: error.message, entities: sources(target(item.id)) });
       }
     }
     return targets;
@@ -344,6 +379,11 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         },
       });
     },
+    async preview({id,from,to}) {
+      const rule = config.filters.find(f => f.id === id)?.rule;
+      if (!rule) throw Error("Unknown filter");
+      return historyFor(rule,resolveRange({view:"custom",from,to},now(),timeZone));
+    },
     async panel() {
       const year = Number(keyOf(now(), timeZone).slice(0, 4));
       return {
@@ -355,6 +395,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         timeZone,
         today: keyOf(now(), timeZone),
         entities: await energyEntities(),
+        filterEntities: entityCache.ids ?? [],
         holidays: { [year]: holidayList(year, config.holidays), [year + 1]: holidayList(year + 1, config.holidays) },
       };
     },

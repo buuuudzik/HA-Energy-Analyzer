@@ -265,3 +265,15 @@ table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
 .correction-totals{background:var(--bg);padding:.75rem;border-radius:10px;font-size:.9rem}
 .correction-totals b{display:block;margin-top:.25rem;font-size:1rem}
 .ea-chart:focus:not(:focus-visible){outline:none}
+
+[data-tree] fieldset { min-width: 0; padding: .6rem; border-left: 3px solid var(--accent); }
+[data-tree] select { width: auto; max-width: 100%; }
+.filter-rule { margin: .75rem 0; }
+.filter-rule input { flex: 1 1 8rem; min-width: 0; }
+.filter-rule input[data-key=entity] { flex-basis: 13rem; }
+.filter-strip { display: flex; margin-top: 1rem; height: 2rem; border-radius: .4rem; overflow: hidden; }
+.flag-true { background: #008477; }
+.flag-false { background: #c57a29; }
+.flag-null { background: repeating-linear-gradient(45deg,#85939d 0 3px,#bec9d0 3px 6px); }
+[data-chart] i { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; margin-right: .4rem; }
+[data-chart] .row { margin-bottom: .6rem; }

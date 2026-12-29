@@ -139,6 +139,12 @@ export function settlementPdf(report, { language = "en", currency = "PLN", creat
   for (const line of c.wrap(t("subMeters") + ": " + report.meters.map((m) => m.name).join(", "), W - 2 * M, 9)) { c.text(M, c.y, line, { size: 9, color: "#38444d" }); c.y += 12; }
   c.y += 6;
 
+  if (report.filterIncomplete) {
+    for (const line of c.wrap(t("filterGap"), W - 2 * M, 9)) {
+      c.text(M, c.y, line, { size: 9, color: "#ac5314" });
+      c.y += 12;
+    }
+  }
   // Key figures.
   const tiles = [
     [t("invoiced"), kwh(tot.invoiced, 0)], [t("measured"), kwh(tot.measured, 0)], [t("explained"), pct(tot.share)], [t("unexplained"), kwh(tot.unexplained, 0)],

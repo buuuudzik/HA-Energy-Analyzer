@@ -1,3 +1,4 @@
+import { normalizeRule } from "./filters.mjs";
 export const CURRENT = 1;
 const ID = /^[a-z0-9][a-z0-9_-]{0,39}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -11,6 +12,7 @@ export const defaults = () => ({
   widgetsAdminOnly: false,
   holidays: { country: "PL", custom: [] },
   tariffs: [],
+  filters: [],
   meters: [],
   sums: [],
   invoices: [],
@@ -146,7 +148,18 @@ export function validate(input) {
   };
   config.tariffs = unique(list(input.tariffs, "Tariffs", 100).map(tariff), "id", "Tariff identifiers");
   const tariffIds = new Set(config.tariffs.map((t) => t.id));
+  config.filters = list(input.filters, "Filters", 50).map(f => ({
+    id:id(f.id,"Filter"), name:text(f.name,"Filter name"), rule:normalizeRule(f.rule)
+  }));
+  unique(config.filters,"id","Filter IDs");
+  unique(config.filters,"name","Filter names");
+  function binding(item) {
+    if (!item.filterId) return {};
+    if (!config.filters.some(f => f.id === item.filterId)) fail("Unknown filter");
+    return {filterId:item.filterId};
+  }
   config.meters = list(input.meters, "Meters", 50).map((m, i) => ({
+    ...binding(m),
     id: id(m.id, "Meter " + (i + 1)),
     name: text(m.name, "Meter name"),
     entity: ENTITY.test(m.entity ?? "") ? m.entity : fail("Meter " + (m.name ?? i + 1) + " needs an energy entity."),
@@ -158,7 +171,7 @@ export function validate(input) {
   config.sums = list(input.sums, "Sums", 50).map((s, i) => {
     const meters = [...new Set(list(s.meters, "Sum meters", 50))].filter((m) => meterIds.has(m));
     if (!meters.length) fail("Sum " + (s.name ?? i + 1) + " needs at least one meter.");
-    return { id: id(s.id, "Sum " + (i + 1)), name: text(s.name, "Sum name"), meters, billingDay: integer(s.billingDay ?? 1, "Billing day", 1, 28) };
+    return { ...binding(s), id: id(s.id, "Sum " + (i + 1)), name: text(s.name, "Sum name"), meters, billingDay: integer(s.billingDay ?? 1, "Billing day", 1, 28) };
   });
   unique([...config.meters, ...config.sums], "id", "Meter and sum identifiers");
   const targets = new Set([...meterIds, ...config.sums.map((s) => s.id)]);

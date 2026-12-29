@@ -1,4 +1,4 @@
-# Energy Analyzer 0.3.9
+# Energy Analyzer 0.4.0
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -9,6 +9,10 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 ![Analysis](screenshots/analysis.png)
 
 ## Features
+
+Assign a filter to a meter or sum. Only true intervals count. Energy within a sample is prorated by time.
+
+`binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
 
 **Meter adjustments** are available in Analysis, Invoices and Settlements. Name an exclusion or enter signed kWh for one zone at a specific time. Select the views or individual documents it applies to. The end time is exclusive. Earlier exclusions take precedence in overlaps. Five-minute readings are used at partial hours when available and consistent with the hourly sum. Approximate values (≈) are prorated. Manual changes apply once, even during exclusions. The results and new PDF reports list each adjustment. Source readings, original invoices and fixed fees stay unchanged. Tap a bar to see its zone breakdown.
 
@@ -79,6 +83,10 @@ npm run dev                   # http://127.0.0.1:8099, demo meters work offline
 
 ## Polski
 
+Przypisz filtr do licznika lub sumy w zakładce Liczniki. Liczą się tylko okresy true. Energię w obrębie odczytu dzielimy proporcjonalnie do czasu.
+
+`binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
+
 **Korekty liczników** znajdziesz w Analizie, Fakturach i Rozliczeniach. Wybierz licznik, nazwij wykluczenie i podaj czas w strefie Home Assistanta, np. 22.09.2026 od 12:30 do 18:30. Odczyty od 18:30 znów się liczą. Nakładający się czas przypisujemy pierwszemu przedziałowi według daty rozpoczęcia. Na granicach używamy danych pięciominutowych, gdy są kompletne i zgodne z sumą godzinną. Znak ≈ oznacza oszacowanie proporcjonalne do czasu. Wybierz widoki lub konkretne dokumenty. Korekta energii dodaje lub odejmuje kWh jednorazowo w podanej chwili i strefie taryfowej, także w czasie wykluczenia. Dla kolejnej strefy dodaj kolejną pozycję. Wyniki i nowe raporty PDF pokazują każdą korektę. Odczyty źródłowe, wartości z faktur i opłaty stałe pozostają bez zmian. Dotknij słupka, aby sprawdzić podział na strefy.
 
 ![Korekty w analizie](screenshots/adjustments.png)
@@ -105,6 +113,10 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 
 ## Deutsch
 
+Filter einem Zähler oder einer Summe zuweisen. Nur true zählt. Energie wird zeitanteilig aufgeteilt.
+
+`binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
+
 **Zählerkorrekturen** in Analyse, Rechnungen und Abrechnungen erlauben benannte Ausschlüsse und einmalige kWh-Korrekturen je Tarifzone. Wählen Sie Ansichten oder einzelne Belege. Überschneidungen zählen einmal. ≈ kennzeichnet zeitanteilige Schätzungen. Ergebnisse und neue PDF-Berichte führen jede Korrektur einzeln auf.
 
 Home-Assistant-App zur Analyse des Stromverbrauchs in Zeittarifen. Tarife werden stundenweise nach Wochentag und Feiertag definiert, mit Grundgebühren und Gültigkeitszeitraum (z. B. das ganze Jahr 2026). Zähler und Zählersummen zeigen den Verbrauch je Tarifzone für heute, die letzten 24 h, Woche, Monat, Jahr, den eigenen Abrechnungszeitraum des Zählers (z. B. 15. bis 14.) oder einen eigenen Zeitraum. Monatsrechnungen (manuell oder als PDF hochgeladen, Positionen werden automatisch ausgelesen) werden mit den Messwerten verglichen; Tarife kennen kWh-Umlagen je Zone, Grundgebühren, MwSt. und die Aufteilung Lieferant/Netzbetreiber. Karten: `custom:energy-analyzer` und `custom:energy-analyzer-meter`. Unter **Einstellungen → Integration und Karten installieren**, danach Home Assistant Core neu starten, die Integration **Energy Analyzer** hinzufügen und die Ressource `/local/energy_analyzer/energy-analyzer.js` eintragen. Zähler brauchen Langzeitstatistiken (`state_class: total` oder `total_increasing`). **Abrechnungen**: Netzbetreiber-Rechnungen (kWh je Tag-/Nachtzone, optional abzüglich Erzeugung) mit ausgewählten Unterzählern vergleichen und sehen, welcher Anteil der Rechnung erklärt ist; gespeicherte PDF-Berichte mit Diagrammen liegen in `/data/reports` und werden ohne Neuberechnung geöffnet.
@@ -118,6 +130,10 @@ Abrechnungen und PDFs zeigen Fixkosten, Restbetrag, verbleibende kWh je Zone und
 Beim Ändern des Abrechnungstags zeigt die Vorschau den aktuellen Zeitraum minutengenau an.
 
 ## Español
+
+Asigna un filtro a un contador o suma. Solo cuenta true. La energía se prorratea por tiempo.
+
+`binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
 
 **Ajustes de contadores** en análisis, facturas y liquidaciones permiten excluir intervalos con nombre o sumar y restar kWh por zona. Elige vistas o documentos concretos. Los solapamientos cuentan una vez. ≈ indica un prorrateo temporal. Los resultados y los nuevos PDF detallan cada ajuste.
 
@@ -133,6 +149,10 @@ Al cambiar el día de facturación, la vista previa muestra el periodo actual co
 
 ## Français
 
+Associez un filtre à un compteur ou une somme. Seul true compte. Énergie répartie au prorata du temps.
+
+`binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
+
 **Corrections des compteurs** dans les analyses, factures et décomptes. Nommez une période à exclure ou ajoutez ou retirez des kWh par zone. Choisissez les vues ou les documents concernés. Les chevauchements ne comptent qu’une fois. ≈ indique une estimation au prorata du temps. Les résultats et les nouveaux PDF détaillent chaque correction.
 
 App Home Assistant pour analyser la consommation électrique en tarification horaire. Les tarifs se définissent par heure, jour de la semaine et jours fériés, avec abonnements fixes et période de validité (par exemple toute l’année 2026). Les compteurs et sommes de compteurs affichent la consommation par plage pour aujourd’hui, les dernières 24 h, la semaine, le mois, l’année, la période de facturation propre au compteur (par exemple du 15 au 14) ou une plage personnalisée. Les factures mensuelles (saisies ou importées en PDF, lignes lues automatiquement) sont comparées aux mesures ; les tarifs gèrent les taxes par kWh par plage, les abonnements, la TVA et la répartition fournisseur/gestionnaire de réseau. Cartes : `custom:energy-analyzer` et `custom:energy-analyzer-meter`. Utilisez **Paramètres → Installer l’intégration et les cartes**, redémarrez Home Assistant Core, ajoutez l’intégration **Energy Analyzer** et la ressource `/local/energy_analyzer/energy-analyzer.js`. Les compteurs nécessitent des statistiques à long terme (`state_class: total` ou `total_increasing`). **Décomptes** : comparez les factures du gestionnaire de réseau (kWh par plage, éventuellement moins la production) avec des sous-compteurs choisis et voyez quelle part de la facture est expliquée ; les rapports PDF avec graphiques sont enregistrés dans `/data/reports` et rouverts sans régénération.
@@ -147,6 +167,10 @@ En modifiant le jour de facturation, l’aperçu indique la période en cours à
 
 ## Italiano
 
+Assegna un filtro a un contatore o somma. Conta solo true. Energia ripartita in proporzione al tempo.
+
+`binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
+
 **Rettifiche dei contatori** in analisi, fatture e conguagli. Assegna un nome agli intervalli esclusi o aggiungi e sottrai kWh per fascia. Seleziona le viste o i documenti interessati. Le sovrapposizioni contano una volta. ≈ indica una stima proporzionale al tempo. I risultati e i nuovi PDF elencano ogni rettifica.
 
 App Home Assistant per analizzare i consumi elettrici con tariffe a fasce orarie. Le tariffe si definiscono per ora, giorno della settimana e festivi, con quote fisse e periodo di validità (ad esempio tutto il 2026). Contatori e somme di contatori mostrano il consumo per fascia per oggi, le ultime 24 h, settimana, mese, anno, il periodo di fatturazione del contatore (ad esempio dal 15 al 14) o un intervallo personalizzato. Le bollette mensili (inserite a mano o caricate in PDF, con lettura automatica delle righe) vengono confrontate con i valori misurati; le tariffe supportano oneri per kWh per fascia, quote fisse, IVA e la ripartizione venditore/distributore. Schede: `custom:energy-analyzer` e `custom:energy-analyzer-meter`. Usa **Impostazioni → Installa integrazione e schede**, riavvia Home Assistant Core, aggiungi l’integrazione **Energy Analyzer** e la risorsa `/local/energy_analyzer/energy-analyzer.js`. I contatori richiedono statistiche a lungo termine (`state_class: total` o `total_increasing`). **Conguagli**: confronta le bollette del distributore (kWh per fascia, eventualmente meno la produzione) con i sottocontatori scelti e vedi quale parte della bolletta è giustificata; i report PDF con grafici sono salvati in `/data/reports` e riaperti senza rigenerarli.
@@ -160,6 +184,10 @@ I conguagli e i PDF mostrano quote fisse, costo residuo, kWh residui per fascia 
 Modificando il giorno di fatturazione, l’anteprima mostra il periodo corrente con precisione al minuto.
 
 ## Português
+
+Atribua um filtro a um contador ou soma. Só conta true. Energia proporcional ao tempo.
+
+`binary_sensor.charging = on` ∧ `device_tracker.car = home` ∧ `climate.car → hvac_action = cooling`
 
 **Ajustes dos contadores** em análises, faturas e acertos. Dê um nome ao intervalo excluído ou adicione e subtraia kWh por zona. Escolha as vistas ou documentos. As sobreposições contam uma vez. ≈ indica uma estimativa proporcional ao tempo. Os resultados e os novos PDF detalham cada ajuste.
 

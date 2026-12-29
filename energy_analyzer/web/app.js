@@ -7,6 +7,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const clone = (value) => structuredClone(value);
 const paths = {
+  filters: "M3 4h18l-7 9v6l-4 2v-8z",
   analysis: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   meters: "M12 13l4-4M3.5 17a9 9 0 1 1 17 0M12 13h.01",
   tariffs: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
@@ -99,14 +100,14 @@ const allIds = () => new Set([...data.config.meters, ...data.config.sums, ...dat
 
 // ---------- layout ----------
 function render() {
-  const tabs = ["analysis", "meters", "tariffs", "invoices", "settlements", "settings"];
+  const tabs = ["analysis", "meters", "filters", "tariffs", "invoices", "settlements", "settings"];
   if (!tabs.includes(state.tab)) state.tab = "analysis";
   $("header").innerHTML = `<div class="brand"><img src="icon.svg" alt=""><strong>Energy Analyzer</strong>
     ${data.connected || data.config.meters.every((m) => m.entity.startsWith("demo.")) ? "" : `<span class="pill warn">${icon("alert")}${t("disconnected")}</span>`}</div>
     <nav>${tabs.map((tab) => `<button data-tab="${tab}" ${tab === state.tab ? 'aria-current="page"' : ""}>${icon(tab)}<span>${t(tab)}</span></button>`).join("")}</nav>`;
   $$("header [data-tab]").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; location.hash = state.tab; render(); }));
   const main = $("main");
-  ({ analysis: renderAnalysis, meters: renderMeters, tariffs: renderTariffs, invoices: renderInvoices, settlements: renderSettlements, settings: renderSettings })[state.tab](main);
+  ({ analysis: renderAnalysis, meters: renderMeters, filters: renderFilters, tariffs: renderTariffs, invoices: renderInvoices, settlements: renderSettlements, settings: renderSettings })[state.tab](main);
   adjustmentsPanel(main);
   for (const chart of $$(".chart",main)) {
     const bars = $$("[data-energy-bar]",chart);
@@ -260,7 +261,7 @@ function analysisBody(a) {
   const zones = a.zones.filter((z) => z.kwh !== 0 || a.zones.length <= 4);
   const measured = a.measuredUntil && a.measuredUntil < a.end
     ? new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: a.timeZone }).format(new Date(a.measuredUntil)) : "";
-  return `${a.missing?.length ? `<p class="card warn">${icon("alert")}${esc(t("missingData", a.missing.join(", ")))}</p>` : ""}
+  return `${a.filterIncomplete ? `<p class="card warn">${t("filterGap")}</p>` : ""}${a.missing?.length ? `<p class="card warn">${icon("alert")}${esc(t("missingData", a.missing.join(", ")))}</p>` : ""}
   <section class="grid summary">
     <article class="card stat"><small>${t("energy")}</small><strong>${number(lang, total, total < 100 ? 2 : 1)} <span>kWh</span></strong>${splitBar(zones, total)}
       ${measured ? `<small class="muted">${t("measuredUntil", measured)}</small>` : ""}</article>
@@ -322,6 +323,118 @@ function tariffValidity(x) {
   return x.validFrom || x.validTo ? `${x.validFrom ? day(lang, x.validFrom) : "…"} – ${x.validTo ? day(lang, x.validTo) : "…"}` : t("always");
 }
 
+function filterField(item) {
+  return `<label>${t("filter")}<select name="filterId"><option value="">—</option>${data.config.filters.map(f =>
+    `<option value="${f.id}" ${item.filterId === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></label>`;
+}
+function filterTag(item) {
+  const f = data.config.filters.find(f => f.id === item.filterId);
+  return f ? `<span class="pill">${icon("filters")}${esc(f.name)}</span>` : "";
+}
+
+function filterDialog(filter) {
+  const leaf = () => ({entity:"",field:"state",op:"=",value:""});
+  const group = () => ({mode:"all",rules:[leaf()]});
+  const rule = clone(filter?.rule ?? group());
+  const form = dialog(t("filter"), `
+    <label>${t("name")}<input name="name" required maxlength="60" value="${esc(filter?.name ?? "")}"></label>
+    <datalist id="filterEntities">${data.filterEntities.map(id => `<option value="${esc(id)}"></option>`).join("")}</datalist>
+    <div data-tree></div>`, async form => {
+      const next = clone(data.config);
+      const name = form.elements.namedItem("name").value;
+      const item = {id:filter?.id ?? slug(name,new Set(next.filters.map(f => f.id))),name,rule};
+      if (filter) next.filters = next.filters.map(f => f.id === item.id ? item : f);
+      else next.filters.push(item);
+      await saveConfig(next);
+    }, {wide:true});
+  function draw() {
+    const nodes = [];
+    function renderNode(r, parent, index) {
+      const i = nodes.push({r,parent,index})-1;
+      const remove = parent ? `<button type="button" class="ghost" data-remove="${i}" aria-label="${t("delete")}">${icon("trash")}</button>` : "";
+      const select = (key,choices) => `<select data-i="${i}" data-key="${key}">${choices.map(v =>
+        `<option value="${esc(v)}" ${r[key] === v ? "selected" : ""}>${esc(key === "op" ? v : t("f_"+v))}</option>`).join("")}</select>`;
+      const input = (key,hint,attrs="") => `<input required data-i="${i}" data-key="${key}" value="${esc(r[key] ?? "")}" placeholder="${hint}" ${attrs}>`;
+      if (r.rules) return `<fieldset><div class="row">${select("mode",["all","any","none"])}${remove}</div>
+        ${r.rules.map((child,j) => renderNode(child,r,j)).join("")}
+        <div class="row"><button type="button" data-leaf="${i}">${icon("plus")}${t("condition")}</button>
+        <button type="button" data-group="${i}">${icon("plus")}${t("group")}</button></div></fieldset>`;
+      const age = r.field === "age";
+      return `<div class="row filter-rule">${input("entity","binary_sensor.charging",'list="filterEntities"')}
+        ${select("field",["state","attribute","age"])}
+        ${r.field === "attribute" ? input("attribute","hvac_action") : ""}
+        ${select("op",age ? ["<",">","<=",">="] : ["=","!=","<",">","<=",">="])}
+        ${input("value",age ? "min" : "on / home / 20",age ? 'type="number" step="any" min="0" max="525600"' : "")}${remove}</div>`;
+    }
+    const tree = $("[data-tree]",form);
+    tree.innerHTML = renderNode(rule);
+    $$("[data-key]",tree).forEach(el => el.oninput = () => {
+      const {r} = nodes[el.dataset.i], key = el.dataset.key;
+      r[key] = el.value;
+      if (key === "field") {
+        r.op = r.field === "age" ? "<" : "=";
+        r.value = "";
+        draw();
+      }
+    });
+    $$("button",tree).forEach(b => b.onclick = () => {
+      const [action,i] = Object.entries(b.dataset)[0];
+      const {r,parent,index} = nodes[i];
+      if (action === "remove") {
+        parent.rules.splice(index,1);
+        if (!parent.rules.length) parent.rules.push(leaf());
+      } else r.rules.push(action === "leaf" ? leaf() : group());
+      draw();
+    });
+  }
+  draw();
+}
+
+function renderFilters(main) {
+  const {filters,meters,sums} = data.config;
+  main.innerHTML = `<section class="section-head"><h2>${icon("filters")}${t("filters")}</h2>
+    <button class="primary" data-new>${icon("plus")}${t("filter")}</button></section>
+    <p class="hint">${t("filterHelp")}</p><div class="rows">${filters.map(f => {
+      const used = [...meters,...sums].filter(m => m.filterId === f.id);
+      return `<article class="card" data-id="${f.id}"><div class="row between"><h3>${esc(f.name)}</h3>
+        <div class="row"><button data-edit>${icon("edit")}${t("edit")}</button><button data-delete ${used.length ? "disabled" : ""} aria-label="${t("delete")}">${icon("trash")}</button></div></div>
+        <p class="chips">${used.map(m => `<span class="pill">${esc(m.name)}</span>`).join("")}</p>
+        <form class="row"><label>${t("from")}<input required type="date" name="from" value="${data.today}" max="${data.today}"></label>
+        <label>${t("to")}<input required type="date" name="to" value="${data.today}" max="${data.today}"></label>
+        <button>${icon("analysis")}${t("preview")}</button></form><div data-chart></div></article>`;
+    }).join("")}</div>`;
+  $("[data-new]",main).onclick = () => filterDialog();
+  $$("[data-id]",main).forEach(card => {
+    const f = filters.find(f => f.id === card.dataset.id);
+    $("[data-edit]",card).onclick = () => filterDialog(f);
+    $("[data-delete]",card).onclick = async () => {
+      if (!confirmDelete(f.name)) return;
+      try { await saveConfig({...data.config,filters:filters.filter(x => x !== f)}); }
+      catch (e) { toast(e.message,true); }
+    };
+    const form = $("form",card), chart = $("[data-chart]",card);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      chart.textContent = "…";
+      $("button",form).disabled = true;
+      try {
+        const spans = await api("api/filter",{method:"POST",body:JSON.stringify({id:f.id,...Object.fromEntries(new FormData(form))})});
+        const duration = spans.at(-1)?.end - spans[0]?.t;
+        const stamp = time => new Date(time).toLocaleString(lang,{timeZone:data.timeZone});
+        const label = v => v === null ? t("noHistory") : String(v);
+        const title = s => stamp(s.t)+" – "+stamp(s.end)+" · "+label(s.value);
+        chart.innerHTML = !duration ? t("noHistory") : `<div class="filter-strip">${spans.map(s =>
+          `<span class="flag-${s.value}" title="${esc(title(s))}" style="width:${100*(s.end-s.t)/duration}%"></span>`).join("")}</div>
+          <div class="row between"><small>${stamp(spans[0].t)}</small><small>${stamp(spans.at(-1).end)}</small></div>
+          <div class="row">${[true,false,null].map(v => `<span class="pill"><i class="flag-${v}"></i>${label(v)} · ${number(lang,spans.reduce((n,s) => n+(s.value===v ? s.end-s.t : 0),0)/60000)} min</span>`).join("")}</div>
+          <details><summary>${t("preview")} (${spans.length})</summary>${spans.map(s => `<div>${esc(title(s))}</div>`).join("")}</details>`;
+      } catch (e) { chart.textContent = e.message; }
+      finally { $("button",form).disabled = false; }
+    };
+  });
+}
+
+
 function renderMeters(main) {
   const c = data.config;
   const period = (d) => d === 1 ? t("month") : `${d}. → ${d - 1}.`;
@@ -332,7 +445,7 @@ function renderMeters(main) {
       <button class="ghost icon-only" data-edit-meter="${esc(m.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del-meter="${esc(m.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p class="mono">${esc(m.entity)}${entity && entity.statistics === false ? ` <span class="pill warn">${t("noStatistics")}</span>` : ""}</p>
-      <p>${icon("calendar")}${t("billing")}: ${period(m.billingDay)}</p>
+      <p>${icon("calendar")}${t("billing")}: ${period(m.billingDay)}</p>${filterTag(m)}
       <p class="chips">${(m.tariffs.length ? m.tariffs.map((id) => c.tariffs.find((x) => x.id === id)?.name ?? id) : [t("tariffs") + ": *"]).map((n) => `<span class="pill">${esc(n)}</span>`).join("")}</p></article>`;
   }).join("") || `<p class="muted">${t("noMeters")}</p>`}</div>
   <section class="section-head"><h2>${icon("sum")}${t("sums")}</h2><button data-add-sum ${c.meters.length ? "" : "disabled"}>${icon("plus")}${t("addSum")}</button></section>
@@ -341,7 +454,7 @@ function renderMeters(main) {
       <button class="ghost icon-only" data-edit-sum="${esc(s.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del-sum="${esc(s.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p class="chips">${s.meters.map((id) => `<span class="pill">${esc(targetName(id))}</span>`).join("")}</p>
-      <p>${icon("calendar")}${t("billing")}: ${period(s.billingDay)}</p></article>`).join("")}</div>`;
+      <p>${icon("calendar")}${t("billing")}: ${period(s.billingDay)}</p>${filterTag(s)}</article>`).join("")}</div>`;
   $("[data-add-meter]", main).onclick = () => meterDialog();
   $("[data-add-sum]", main).onclick = () => sumDialog();
   $$("[data-edit-meter]", main).forEach((b) => (b.onclick = () => meterDialog(c.meters.find((m) => m.id === b.dataset.editMeter))));
@@ -400,11 +513,12 @@ function meterDialog(meter) {
     <label>${t("name")}<input name="name" required maxlength="60" value="${esc(m.name)}"></label>
     <label>${t("entity")}<input name="entity" required list="entities" value="${esc(m.entity)}" placeholder="sensor.energy_total" autocomplete="off"></label>
     <datalist id="entities">${data.entities.map((e) => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.unit)}${e.statistics === false ? " · " + t("noStatistics") : ""}</option>`).join("")}</datalist>
-    ${billingDayField(m.billingDay)}
+    ${filterField(m)}${billingDayField(m.billingDay)}
     <fieldset><legend>${t("meterTariffs")}</legend>${tariffChecks(m.tariffs)}<p class="hint">${t("meterTariffsHint")}</p></fieldset>`,
     async (form) => {
       const next = clone(data.config);
       const item = {
+        filterId: form.filterId.value,
         adjustments: meter?.adjustments ?? [],
         id: meter?.id ?? slug(form.name.value, allIds()),
         name: form.name.value,
@@ -424,10 +538,10 @@ function sumDialog(sum) {
   const form = dialog(sum ? "Σ " + esc(s.name) : t("addSum"), `
     <label>${t("name")}<input name="name" required maxlength="60" value="${esc(s.name)}"></label>
     <fieldset><legend>${t("meters")}</legend>${data.config.meters.map((m) => `<label class="check"><input type="checkbox" name="meter" value="${esc(m.id)}" ${s.meters.includes(m.id) ? "checked" : ""}>${esc(m.name)}</label>`).join("")}</fieldset>
-    ${billingDayField(s.billingDay)}`,
+    ${filterField(s)}${billingDayField(s.billingDay)}`,
     async (form) => {
       const next = clone(data.config);
-      const item = { id: sum?.id ?? slug(form.name.value, allIds()), name: form.name.value, meters: $$("[name=meter]:checked", form).map((x) => x.value), billingDay: Number(form.billingDay.value) };
+      const item = { filterId: form.filterId.value, id: sum?.id ?? slug(form.name.value, allIds()), name: form.name.value, meters: $$("[name=meter]:checked", form).map((x) => x.value), billingDay: Number(form.billingDay.value) };
       next.sums = sum ? next.sums.map((x) => (x.id === sum.id ? item : x)) : [...next.sums, item];
       await saveConfig(next);
       if (!sum) state.target = item.id;
@@ -845,6 +959,7 @@ function renderInvoices(main) {
     return `<article class="card invoice"><header><h3>${esc(v.number || t("invoice"))} <small class="muted">${esc(targetName(v.target))} · ${day(lang, v.from)} – ${day(lang, v.to)} · ${kindLabel(v.kind)}</small></h3><div>
       <button class="ghost icon-only" data-edit="${esc(v.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del="${esc(v.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
+      ${cmp?.filterIncomplete ? `<p class="warn">${t("filterGap")}</p>` : ""}
       ${!cmp ? `<p class="muted">${t("loading")}</p>` : cmp.error ? `<p class="error">${esc(cmp.error)}</p>` : `<table class="zones"><thead><tr><th>${t("zone")}</th><th>${t("invoiced")}</th><th>${t("measured")}</th><th>${t("difference")}</th></tr></thead><tbody>
         ${cmp.zones.map((z) => `<tr><td>${esc(zoneName(lang, z.name))}</td><td>${z.invoiced == null ? "—" : number(lang, z.invoiced, 1)}</td><td>${number(lang, z.measured, 1)}</td><td>${diff(z.difference, "kWh")}</td></tr>`).join("")}
         <tr class="sum"><td>kWh</td><td>${number(lang, cmp.invoicedKwh, 1)}</td><td>${number(lang, cmp.measuredKwh, 1)}</td><td>${diff(cmp.kwhDifference, "kWh")}</td></tr>
@@ -1194,6 +1309,7 @@ function renderSettlements(main) {
       <button class="ghost icon-only" data-del="${esc(s.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p class="muted small">${icon("meters")}${t("subMeters")}: ${s.meters.map((m) => esc(meterName(m))).join(", ")}</p>
       ${audit(r?.adjusted,true)}
+      ${r?.filterIncomplete ? `<p class="warn">${t("filterGap")}</p>` : ""}
       ${!r ? `<p class="muted">${t("loading")}</p>` : r.error ? `<p class="error">${esc(r.error)}</p>` : `
       <div class="grid summary">
         <div class="stat"><small>${t("invoiced")}</small><strong>${number(lang, tot.invoiced, 0)} <span>kWh</span></strong>${tot.production ? `<small class="muted">${t("billedNet")} ${number(lang, tot.billed, 0)} kWh</small>` : ""}</div>

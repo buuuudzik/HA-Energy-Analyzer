@@ -163,6 +163,7 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
         await runtime.deleteReport(removed[1]);
         return json(response, 200, await runtime.reports());
       }
+      if (request.method === "POST" && path === "api/filter") return json(response, 200, await runtime.preview(await body(request)));
       if (request.method === "POST" && path === "api/analysis") return json(response, 200, await runtime.analysis(await body(request)));
       if (request.method === "POST" && path === "api/settlement-simulation") return json(response, 200, await runtime.simulateSettlement(await body(request, 10_000)));
       if (request.method === "PUT" && path === "api/config") {

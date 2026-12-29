@@ -346,7 +346,7 @@ function adjustedHours(meter, hours, range, until, timeZone, scope, items) {
     let removed = 0, estimated = false;
     const effects = [];
     for (const sample of row.samples ?? [row]) {
-      const stop = row.samples ? sample.t + HOUR / 12 : end;
+      const stop = row.samples ? (sample.end ?? sample.t + HOUR / 12) : end;
       for (const cut of cuts) {
         const overlap = Math.min(stop, cut.end) - Math.max(sample.t, cut.start);
         if (overlap <= 0) continue;

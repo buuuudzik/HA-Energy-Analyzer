@@ -404,3 +404,30 @@ test("one invoice and one settlement can be adjusted without changing other docu
   await runtime.configure({...source,invoices:[],settlements:[]});
   assert.deepEqual(runtime.config().meters[0].adjustments,[]);
 });
+
+test("filter preview, meter, sum and widget dependencies use historical conditions", async () => {
+  const ha = fakeHa(), call = ha.call;
+  const start = localTime(2026,3,19,0,TZ);
+  ha.call = async (type,data) => type !== "history/history_during_period" ? call(type,data) : {
+    "climate.car":[{lu:start/1000,s:"cool",a:{hvac_action:"cooling"}},{lu:start/1000+1800,s:"off",a:{hvac_action:"idle"}}],
+    "device_tracker.car":[{lu:start/1000+900,s:"home"}]
+  };
+  const {runtime} = memoryRuntime(ha);
+  await runtime.start();
+  const next = structuredClone(config);
+  next.filters = [
+    {id:"cool",name:"Cooling",rule:{mode:"all",rules:[{entity:"climate.car",field:"attribute",attribute:"hvac_action",op:"=",value:"cooling"}]}},
+    {id:"home",name:"Home",rule:{mode:"any",rules:[{entity:"device_tracker.car",field:"state",op:"=",value:"home"}]}}
+  ];
+  next.meters[0].filterId = "cool";
+  next.sums[0].filterId = "home";
+  await runtime.configure(next);
+  const range = {view:"custom",from:"2026-03-19",to:"2026-03-19"};
+  assert.deepEqual((await runtime.preview({...range,id:"cool"})).map(s => s.value),[true,false]);
+  assert.equal((await runtime.analysis({...range,target:"a"})).totals.kwh,0.5);
+  assert.equal((await runtime.analysis({...range,target:"b"})).totals.kwh,24);
+  const sum = await runtime.widgetAnalysis({...range,target:"ab"});
+  assert.equal(sum.totals.kwh,24);
+  assert.equal(sum.filterIncomplete,true);
+  assert.deepEqual(sum.entities,["sensor.a","sensor.b","climate.car","device_tracker.car"]);
+});

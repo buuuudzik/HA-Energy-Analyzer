@@ -2,6 +2,21 @@ export const languages = ["en-US", "pl-PL", "de-DE", "es-ES", "fr-FR", "it-IT", 
 export const resolveLanguage = (s) => languages.find((l) => l.slice(0, 2) === String(s ?? "").slice(0, 2)) || languages[0];
 
 const words = {
+  filters: "Filters|Filtry|Filter|Filtros|Filtres|Filtri|Filtros",
+  filter: "Filter|Filtr|Filter|Filtro|Filtre|Filtro|Filtro",
+  condition: "Condition|Warunek|Bedingung|Condición|Condition|Condizione|Condição",
+  group: "Group|Grupa|Gruppe|Grupo|Groupe|Gruppo|Grupo",
+  f_all: "All (AND)|Wszystkie (ORAZ)|Alle (UND)|Todas (Y)|Toutes (ET)|Tutte (E)|Todas (E)",
+  f_any: "Any (OR)|Dowolny (LUB)|Eine (ODER)|Alguna (O)|Au moins une (OU)|Almeno una (O)|Qualquer (OU)",
+  f_none: "None (NOR)|Żaden (ANI)|Keine|Ninguna|Aucune|Nessuna|Nenhuma",
+  f_state: "State|Stan|Zustand|Estado|État|Stato|Estado",
+  f_attribute: "Attribute|Atrybut|Attribut|Atributo|Attribut|Attributo|Atributo",
+  f_age: "Minutes since update|Minuty od aktualizacji|Minuten seit Aktualisierung|Minutos desde la actualización|Minutes depuis la mise à jour|Minuti dall’aggiornamento|Minutos desde a atualização",
+  preview: "Preview|Podgląd|Vorschau|Vista previa|Aperçu|Anteprima|Pré-visualização",
+  noHistory: "No history|Brak historii|Kein Verlauf|Sin historial|Sans historique|Nessuna cronologia|Sem histórico",
+  filterGap: "Incomplete filter history. Unknown intervals are excluded.|Historia filtra jest niepełna. Pominięto okresy bez danych.|Filterverlauf unvollständig. Unbekannte Zeiten wurden ausgeschlossen.|Historial incompleto. Se omiten intervalos desconocidos.|Historique incomplet. Intervalles inconnus exclus.|Cronologia incompleta. Intervalli sconosciuti esclusi.|Histórico incompleto. Intervalos desconhecidos excluídos.",
+  filterHelp: "Assign a filter to a meter or sum. Only true intervals count. Energy within a sample is prorated by time.|Przypisz filtr do licznika lub sumy w zakładce Liczniki. Liczą się tylko okresy true. Energię w obrębie odczytu dzielimy proporcjonalnie do czasu.|Filter einem Zähler oder einer Summe zuweisen. Nur true zählt. Energie wird zeitanteilig aufgeteilt.|Asigna un filtro a un contador o suma. Solo cuenta true. La energía se prorratea por tiempo.|Associez un filtre à un compteur ou une somme. Seul true compte. Énergie répartie au prorata du temps.|Assegna un filtro a un contatore o somma. Conta solo true. Energia ripartita in proporzione al tempo.|Atribua um filtro a um contador ou soma. Só conta true. Energia proporcional ao tempo.",
+
   appliedCorrections: "Adjustments in this period|Korekty w tym okresie|Korrekturen im Zeitraum|Ajustes del período|Corrections de la période|Rettifiche del periodo|Ajustes do período",
   alreadyExcluded: "Overlap counted earlier|Część wspólna już wykluczona|Überschneidung bereits erfasst|Solapamiento ya contabilizado|Chevauchement déjà compté|Sovrapposizione già conteggiata|Sobreposição já contabilizada",
   correctionImpact: "Cost change|Zmiana kosztu|Kostenänderung|Cambio de coste|Variation du coût|Variazione del costo|Variação do custo",
