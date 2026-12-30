@@ -431,3 +431,17 @@ test("filter preview, meter, sum and widget dependencies use historical conditio
   assert.equal(sum.filterIncomplete,true);
   assert.deepEqual(sum.entities,["sensor.a","sensor.b","climate.car","device_tracker.car"]);
 });
+
+test("virtual meter bridge and widget permissions follow configuration changes", async () => {
+  const {runtime} = memoryRuntime();
+  await runtime.start();
+  const virtual = {key:"hall_1234",source:"switch.hall",watts:80};
+  const next = structuredClone(config);
+  next.meters[0].virtual = virtual;
+  await runtime.configure(next);
+  assert.deepEqual(runtime.virtualMeters(), [{name:"A", ...virtual}]);
+  const result = await runtime.widgetAnalysis({target:"ab",view:"today"});
+  assert.deepEqual(result.entities, ["sensor.energy_analyzer_hall_1234_energy","switch.hall","sensor.b"]);
+  await runtime.configure(config);
+  assert.deepEqual(runtime.virtualMeters(), []);
+});

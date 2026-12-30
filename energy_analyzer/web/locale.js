@@ -2,6 +2,10 @@ export const languages = ["en-US", "pl-PL", "de-DE", "es-ES", "fr-FR", "it-IT", 
 export const resolveLanguage = (s) => languages.find((l) => l.slice(0, 2) === String(s ?? "").slice(0, 2)) || languages[0];
 
 const words = {
+  virtualMeter: "Virtual meter|Licznik wirtualny|Virtueller Zähler|Contador virtual|Compteur virtuel|Contatore virtuale|Contador virtual",
+  switchSource: "On/off entity|Encja włącz/wyłącz|Ein/Aus-Entität|Entidad de encendido/apagado|Entité marche/arrêt|Entità on/off|Entidade ligar/desligar",
+  fixedPower: "Power when on (W)|Moc po włączeniu (W)|Leistung im Betrieb (W)|Potencia al encender (W)|Puissance en marche (W)|Potenza da acceso (W)|Potência quando ligado (W)",
+  virtualHint: "The Energy Analyzer integration creates W and kWh sensors. Install or update it in Settings and restart Home Assistant.|Integracja Energy Analyzer tworzy czujniki W i kWh. Zainstaluj lub zaktualizuj ją w Ustawieniach i uruchom ponownie Home Assistant.|Die Integration Energy Analyzer erstellt Sensoren für W und kWh. In den Einstellungen installieren oder aktualisieren und Home Assistant neu starten.|La integración Energy Analyzer crea sensores de W y kWh. Instálala o actualízala en Ajustes y reinicia Home Assistant.|L’intégration Energy Analyzer crée des capteurs W et kWh. Installez-la ou mettez-la à jour dans Paramètres et redémarrez Home Assistant.|Energy Analyzer crea sensori W e kWh. Installa o aggiorna l’integrazione nelle impostazioni e riavvia Home Assistant.|A integração Energy Analyzer cria sensores W e kWh. Instale ou atualize nas definições e reinicie o Home Assistant.",
   liveNow: "Current value|Teraz|Aktueller Wert|Valor actual|Valeur actuelle|Valore attuale|Valor atual",
   liveChoices: "Choose a value|Wybierz wartość|Wert wählen|Elegir valor|Choisir une valeur|Scegli un valore|Escolher valor",
   liveTest: "Test now|Testuj teraz|Jetzt testen|Probar ahora|Tester maintenant|Prova ora|Testar agora",

@@ -48,7 +48,7 @@ async function widgetAssets(home) {
   const version = hash.digest("hex").slice(0, 16);
   const directory = join(home, "www", "energy_analyzer");
   const integrationFiles = [
-    "manifest.json", "__init__.py", "config_flow.py", "strings.json", "brand/icon.png", "brand/icon@2x.png",
+    "manifest.json", "__init__.py", "sensor.py", "meter.py", "config_flow.py", "strings.json", "brand/icon.png", "brand/icon@2x.png",
     ...LANGUAGES.map((l) => "translations/" + l + ".json"),
   ];
   const integration = await Promise.all(integrationFiles.map(async (file) => [
@@ -202,6 +202,7 @@ export async function startWidgetBridge(runtime, home) {
   }
   const server = createServer(async (request, response) => {
     try {
+      if (request.method === "GET" && request.url === "/meters") return json(response, 200, runtime.virtualMeters());
       if (request.method === "GET" && request.url === "/view") return json(response, 200, await runtime.widgetView());
       if (request.method === "POST" && request.url === "/analysis")
         return json(response, 200, await runtime.widgetAnalysis(await body(request, 10_000)));

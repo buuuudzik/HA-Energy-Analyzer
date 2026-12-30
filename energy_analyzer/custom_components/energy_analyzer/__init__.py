@@ -11,7 +11,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers import config_validation as cv
 
 DOMAIN = "energy_analyzer"
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 VIEWS = ["today", "24h", "week", "month", "billing", "year"]
 
@@ -64,6 +64,7 @@ async def async_setup(hass, config):
             response.raise_for_status()
             return await response.json()
 
+    hass.data[DOMAIN] = request
     errors = (aiohttp.ClientError, OSError, asyncio.TimeoutError, ValueError, KeyError, TypeError)
 
     @websocket_api.websocket_command({"type": "energy_analyzer/status"})
@@ -105,8 +106,9 @@ async def async_setup(hass, config):
 
 
 async def async_setup_entry(hass, entry):
+    await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
     return True
 
 
 async def async_unload_entry(hass, entry):
-    return True
+    return await hass.config_entries.async_unload_platforms(entry, ["sensor"])

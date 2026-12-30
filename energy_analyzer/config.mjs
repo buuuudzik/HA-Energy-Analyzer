@@ -5,6 +5,19 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ENTITY = /^[a-z_]+\.[a-z0-9_]+$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
 
+function meterSource(m, i) {
+  if (m.virtual == null)
+    return {entity: ENTITY.test(m.entity ?? "") ? m.entity : fail("Meter " + (m.name ?? i + 1) + " needs an energy entity.")};
+  const {key, source, watts} = m.virtual;
+  if (typeof key !== "string" || key.length > 48 || !/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(key)) fail("Invalid virtual meter key.");
+  if (typeof source !== "string" || !/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/.test(source) || source.startsWith("sensor.energy_analyzer_"))
+    fail("Invalid virtual meter source.");
+  return {
+    entity: `sensor.energy_analyzer_${key}_energy`,
+    virtual: {key, source, watts: number(watts, "Power (W)", 0.001, 1e9)},
+  };
+}
+
 export const defaults = () => ({
   version: CURRENT,
   language: "auto",
@@ -162,11 +175,12 @@ export function validate(input) {
     ...binding(m),
     id: id(m.id, "Meter " + (i + 1)),
     name: text(m.name, "Meter name"),
-    entity: ENTITY.test(m.entity ?? "") ? m.entity : fail("Meter " + (m.name ?? i + 1) + " needs an energy entity."),
+    ...meterSource(m, i),
     billingDay: integer(m.billingDay ?? 1, "Billing day", 1, 28),
     adjustments: list(m.adjustments, "Adjustments", 200).map(adjustment),
     tariffs: list(m.tariffs, "Meter tariffs", 100).filter((t) => tariffIds.has(t)),
   }));
+  unique(config.meters.filter(m => m.virtual), "entity", "Virtual meters");
   const meterIds = new Set(config.meters.map((m) => m.id));
   config.sums = list(input.sums, "Sums", 50).map((s, i) => {
     const meters = [...new Set(list(s.meters, "Sum meters", 50))].filter((m) => meterIds.has(m));

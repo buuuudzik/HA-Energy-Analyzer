@@ -1,4 +1,4 @@
-# Energy Analyzer 0.4.1
+# Energy Analyzer 0.5.0
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -9,6 +9,8 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 ![Analysis](screenshots/analysis.png)
 
 ## Features
+
+**Meters → Virtual meter** creates a device with power (W) and cumulative energy (kWh) in the Energy Analyzer integration. Install or update the integration as described under Dashboard cards and restart Core. Select a binary source and enter its fixed power. A 100 W load running for 30 minutes adds 0.05 kWh. Power follows state changes, energy updates every 30 seconds and at each transition. Unknown states and Core downtime are excluded. Keep the generated entity IDs for statistics.
 
 Search entities by ID to see current states. Pick a suggested value or type your own. **Test now** evaluates the draft without saving it.
 
@@ -85,6 +87,8 @@ npm run dev                   # http://127.0.0.1:8099, demo meters work offline
 
 ## Polski
 
+**Liczniki → Licznik wirtualny** tworzy w integracji Energy Analyzer urządzenie z mocą (W) i energią narastającą (kWh). Zainstaluj lub zaktualizuj integrację zgodnie z instrukcją dla kart i uruchom ponownie Core. Wybierz encję dwustanową i podaj stałą moc. Urządzenie o mocy 100 W przez 30 minut zużyje 0,05 kWh. Moc zmienia się wraz ze stanem, a energia aktualizuje się co 30 sekund i przy każdej zmianie. Okresy bez danych i przerwy w pracy Core są pomijane. Zachowaj wygenerowane identyfikatory encji na potrzeby statystyk.
+
 Wyszukaj encję po identyfikatorze, aby zobaczyć jej stan. Wybierz podpowiedź lub wpisz własną wartość. **Testuj teraz** sprawdza filtr bez zapisywania.
 
 Przypisz filtr do licznika lub sumy w zakładce Liczniki. Liczą się tylko okresy true. Energię w obrębie odczytu dzielimy proporcjonalnie do czasu.
@@ -117,6 +121,8 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 
 ## Deutsch
 
+**Virtueller Zähler** unter Zähler: Integration Energy Analyzer installieren oder aktualisieren und Core neu starten. Eine Ein/Aus-Entität und die feste Leistung angeben. Das Gerät zeigt W und kWh. Bei unbekanntem Zustand oder gestopptem Core wird keine Energie gezählt.
+
 Die Entitätssuche zeigt aktuelle Zustände. Wert auswählen oder eingeben und mit **Jetzt testen** ohne Speichern prüfen.
 
 Filter einem Zähler oder einer Summe zuweisen. Nur true zählt. Energie wird zeitanteilig aufgeteilt.
@@ -136,6 +142,8 @@ Abrechnungen und PDFs zeigen Fixkosten, Restbetrag, verbleibende kWh je Zone und
 Beim Ändern des Abrechnungstags zeigt die Vorschau den aktuellen Zeitraum minutengenau an.
 
 ## Español
+
+**Contador virtual** en Contadores. Instala o actualiza la integración Energy Analyzer y reinicia Core. Elige una entidad binaria e indica su potencia fija. El dispositivo muestra W y kWh. No se cuenta energía si se desconoce el estado o Core está detenido.
 
 La búsqueda muestra los estados actuales. Elige un valor o escribe uno propio y pulsa **Probar ahora** sin guardar.
 
@@ -157,6 +165,8 @@ Al cambiar el día de facturación, la vista previa muestra el periodo actual co
 
 ## Français
 
+**Compteur virtuel** dans Compteurs. Installez ou mettez à jour l’intégration Energy Analyzer et redémarrez Core. Sélectionnez une entité binaire et sa puissance fixe. L’appareil affiche les W et les kWh. Le calcul est suspendu si l’état est inconnu ou si Core est arrêté.
+
 La recherche affiche les états actuels. Choisissez ou saisissez une valeur et cliquez sur **Tester maintenant** sans enregistrer.
 
 Associez un filtre à un compteur ou une somme. Seul true compte. Énergie répartie au prorata du temps.
@@ -177,6 +187,8 @@ En modifiant le jour de facturation, l’aperçu indique la période en cours à
 
 ## Italiano
 
+**Contatore virtuale** in Contatori. Installa o aggiorna l’integrazione Energy Analyzer e riavvia Core. Seleziona un’entità binaria e indica la potenza fissa. Il dispositivo mostra W e kWh. Il conteggio è sospeso se lo stato è sconosciuto o Core è fermo.
+
 La ricerca mostra gli stati attuali. Scegli o inserisci un valore e premi **Prova ora** senza salvare.
 
 Assegna un filtro a un contatore o somma. Conta solo true. Energia ripartita in proporzione al tempo.
@@ -196,6 +208,8 @@ I conguagli e i PDF mostrano quote fisse, costo residuo, kWh residui per fascia 
 Modificando il giorno di fatturazione, l’anteprima mostra il periodo corrente con precisione al minuto.
 
 ## Português
+
+**Contador virtual** em Contadores. Instale ou atualize a integração Energy Analyzer e reinicie o Core. Escolha uma entidade binária e indique a potência fixa. O dispositivo mostra W e kWh. A contagem para quando o estado é desconhecido ou o Core está desligado.
 
 A pesquisa mostra os estados atuais. Escolha ou introduza um valor e prima **Testar agora** sem guardar.
 

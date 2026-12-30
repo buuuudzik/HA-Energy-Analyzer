@@ -572,12 +572,14 @@ function renderFilters(main) {
 function renderMeters(main) {
   const c = data.config;
   const period = (d) => d === 1 ? t("month") : `${d}. → ${d - 1}.`;
-  main.innerHTML = `<section class="section-head"><h2>${icon("meters")}${t("meters")}</h2><button class="primary" data-add-meter>${icon("plus")}${t("addMeter")}</button></section>
+  main.innerHTML = `<section class="section-head"><h2>${icon("meters")}${t("meters")}</h2><div class="row"><button data-add-virtual>${icon("plus")}${t("virtualMeter")}</button><button class="primary" data-add-meter>${icon("plus")}${t("addMeter")}</button></div></section>
   <div class="grid cards">${c.meters.map((m) => {
     const entity = data.entities.find((e) => e.id === m.entity);
     return `<article class="card item meter-card"><header><h3>${esc(m.name)}</h3><div>
       <button class="ghost icon-only" data-edit-meter="${esc(m.id)}" aria-label="${t("edit")}">${icon("edit")}</button>
       <button class="ghost icon-only" data-del-meter="${esc(m.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
+      ${m.virtual ? `<p><span class="pill">${t("virtualMeter")}</span> ${esc(m.virtual.source)} · ${m.virtual.watts} W</p>
+        <p class="mono">${esc(m.entity.replace(/_energy$/, "_power"))}</p>` : ""}
       <p class="mono">${esc(m.entity)}${entity && entity.statistics === false ? ` <span class="pill warn">${t("noStatistics")}</span>` : ""}</p>
       <p>${icon("calendar")}${t("billing")}: ${period(m.billingDay)}</p>${filterTag(m)}
       <p class="chips">${(m.tariffs.length ? m.tariffs.map((id) => c.tariffs.find((x) => x.id === id)?.name ?? id) : [t("tariffs") + ": *"]).map((n) => `<span class="pill">${esc(n)}</span>`).join("")}</p></article>`;
@@ -589,6 +591,7 @@ function renderMeters(main) {
       <button class="ghost icon-only" data-del-sum="${esc(s.id)}" aria-label="${t("delete")}">${icon("trash")}</button></div></header>
       <p class="chips">${s.meters.map((id) => `<span class="pill">${esc(targetName(id))}</span>`).join("")}</p>
       <p>${icon("calendar")}${t("billing")}: ${period(s.billingDay)}</p>${filterTag(s)}</article>`).join("")}</div>`;
+  $("[data-add-virtual]", main).onclick = () => meterDialog(null, true);
   $("[data-add-meter]", main).onclick = () => meterDialog();
   $("[data-add-sum]", main).onclick = () => sumDialog();
   $$("[data-edit-meter]", main).forEach((b) => (b.onclick = () => meterDialog(c.meters.find((m) => m.id === b.dataset.editMeter))));
@@ -641,12 +644,18 @@ function watchBillingDay(form) {
   update();
 }
 
-function meterDialog(meter) {
+function meterDialog(meter, virtual = !!meter?.virtual) {
   const m = meter ?? { name: "", entity: "", billingDay: 1, tariffs: [] };
-  const form = dialog(meter ? esc(m.name) : t("addMeter"), `
+  const form = dialog(meter ? esc(m.name) : t(virtual ? "virtualMeter" : "addMeter"), `
     <label>${t("name")}<input name="name" required maxlength="60" value="${esc(m.name)}"></label>
+    ${virtual ? `
+    <label>${t("switchSource")}<input name="source" required list="outputs" value="${esc(m.virtual?.source ?? "")}" placeholder="switch.pump" autocomplete="off"></label>
+    <datalist id="outputs"></datalist>
+    <label>${t("fixedPower")}<input type="number" name="watts" min="0.001" max="1000000000" step="any" required value="${m.virtual?.watts ?? ""}"></label>
+    <p class="hint">${t("virtualHint")}</p>` : `
     <label>${t("entity")}<input name="entity" required list="entities" value="${esc(m.entity)}" placeholder="sensor.energy_total" autocomplete="off"></label>
     <datalist id="entities">${data.entities.map((e) => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.unit)}${e.statistics === false ? " · " + t("noStatistics") : ""}</option>`).join("")}</datalist>
+    `}
     ${filterField(m)}${billingDayField(m.billingDay)}
     <fieldset><legend>${t("meterTariffs")}</legend>${tariffChecks(m.tariffs)}<p class="hint">${t("meterTariffsHint")}</p></fieldset>`,
     async (form) => {
@@ -656,7 +665,10 @@ function meterDialog(meter) {
         adjustments: meter?.adjustments ?? [],
         id: meter?.id ?? slug(form.name.value, allIds()),
         name: form.name.value,
-        entity: form.entity.value.trim(),
+        ...(virtual ? {virtual: {
+          key: m.virtual?.key ?? slug(form.name.value, allIds()).replace(/_+$/, "") + "_" + crypto.getRandomValues(new Uint32Array(1))[0].toString(16),
+          source: form.source.value.trim(), watts: form.watts.valueAsNumber,
+        }} : {entity: form.entity.value.trim()}),
         billingDay: Number(form.billingDay.value),
         tariffs: $$("[name=tariff]:checked", form).map((x) => x.value),
       };
@@ -664,6 +676,14 @@ function meterDialog(meter) {
       await saveConfig(next);
       if (!meter) state.target = item.id;
     });
+  if (virtual) {
+    const list = $("#outputs", form);
+    api("api/filter-entities").then(rows => {
+      list.innerHTML = rows.filter(e => !e.id.startsWith("sensor.energy_analyzer_") &&
+        (/^(switch|light|input_boolean|binary_sensor|fan|automation|siren)\./.test(e.id) || /^(on|off|true|false)$/i.test(e.state)))
+        .map(e => `<option value="${esc(e.id)}">${esc(e.state)}</option>`).join("");
+    }).catch(error => toast(error.message, true));
+  }
   watchBillingDay(form);
 }
 

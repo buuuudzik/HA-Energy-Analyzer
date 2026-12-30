@@ -95,3 +95,16 @@ test("settlements are validated", () => {
   assert.throws(() => validate({ ...base(), settlements: [{ ...settlement, to: "2025-12-31" }] }), /ends before/);
   assert.deepEqual(validate(base()).settlements, []);
 });
+
+test("virtual meters validate inputs and keep stable statistics IDs in backups", () => {
+  const virtual = {key:"lamp_1234", source:"light.hall", watts:"7,5"};
+  const meter = {id:"hall", name:"Hall", virtual};
+  const {meters} = validate({meters:[meter]});
+  assert.equal(meters[0].entity, "sensor.energy_analyzer_lamp_1234_energy");
+  assert.equal(meters[0].virtual.watts, 7.5);
+  assert.deepEqual(fromBackup({app:"energy_analyzer",config:{meters}}).meters, meters);
+  for (const change of [{watts:0},{watts:-1},{watts:""},{watts:Infinity},{watts:undefined},
+    {key:"a.b"},{source:"bad"},{source:meters[0].entity}])
+    assert.throws(() => validate({meters:[{...meter, virtual:{...virtual,...change}}]}));
+  assert.throws(() => validate({meters:[meter, {...meter,id:"duplicate"}]}));
+});

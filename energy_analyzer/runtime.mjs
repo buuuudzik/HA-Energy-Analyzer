@@ -7,7 +7,7 @@ import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invo
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.4.1";
+export const VERSION = "0.5.0";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -53,7 +53,7 @@ const stamp = (value) => (typeof value === "number" ? (value < 1e11 ? value * 10
 
 export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixedZone, write = writeFile, move = rename, read = readFile, remove = unlink, makeDir = mkdir }) {
   const reportDir = join(dirname(file), "reports"), reportIndex = join(reportDir, "index.json");
-  let config = defaults();
+  let config = defaults(), configError = false;
   let connected = false, problem = "", disconnect, haVersion = "";
   let timeZone = fixedZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   let queue = Promise.resolve();
@@ -130,7 +130,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     return config.filters.find(f => f.id === item.filterId)?.rule;
   }
   function sources(t) {
-    return [...new Set([...t.meters.map(m => m.entity), ...[...t.meters,t].map(ruleFor).filter(Boolean).flatMap(dependencies)])];
+    return [...new Set([...t.meters.flatMap(m => m.virtual ? [m.entity, m.virtual.source] : [m.entity]), ...[...t.meters,t].map(ruleFor).filter(Boolean).flatMap(dependencies)])];
   }
   async function historyFor(rule, range) {
     const start = range.start, end = Math.min(range.end,now());
@@ -361,7 +361,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         const saved = JSON.parse(await read(file, "utf8"));
         config = fromBackup(saved.config ?? saved);
       } catch (error) {
-        if (error.code !== "ENOENT") console.error("Configuration:", error.message);
+        if (error.code !== "ENOENT") { configError = true; console.error("Configuration:", error.message); }
       }
       disconnect = ha.connect({
         ready(info) {
@@ -377,6 +377,10 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
           problem = message ?? "";
         },
       });
+    },
+    virtualMeters() {
+      if (configError) throw Error("Configuration unavailable");
+      return config.meters.filter(m => m.virtual).map(m => ({name:m.name, ...m.virtual}));
     },
     async filterEntities() {
       const states = await ha.call("get_states");
@@ -456,6 +460,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       return enqueue(async () => {
         await persist(next);
         config = next;
+        configError = false;
         return config;
       });
     },
