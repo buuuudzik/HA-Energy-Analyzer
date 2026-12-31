@@ -269,6 +269,10 @@ table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
 [data-tree] fieldset { min-width: 0; padding: .6rem; border-left: 3px solid var(--accent); }
 [data-tree] select { width: auto; max-width: 100%; }
 .filter-rule { margin: .75rem 0; }
+.paired .operand { flex: 1 0 100%; min-width: 0; }
+.paired .operand b { color: var(--accent); }
+.paired input[type=checkbox] { flex: none; }
+.paired input[data-key=value] { max-width: 9rem; }
 .filter-rule input { flex: 1 1 8rem; min-width: 0; }
 .filter-rule input[data-key=entity] { flex-basis: 13rem; }
 .filter-strip { display: flex; margin-top: 1rem; height: 2rem; border-radius: .4rem; overflow: hidden; }

@@ -7,7 +7,7 @@ import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invo
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -532,7 +532,9 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
     },
     async loaded() {
       try {
-        return (await ha.call("energy_analyzer/status")).version === VERSION;
+        const manifest = new URL("./custom_components/energy_analyzer/manifest.json", import.meta.url);
+        const integration = JSON.parse(await readFile(manifest, "utf8"));
+        return (await ha.call("energy_analyzer/status")).version === integration.version;
       } catch {
         return false;
       }

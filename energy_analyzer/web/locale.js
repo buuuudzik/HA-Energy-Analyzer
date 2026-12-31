@@ -2,6 +2,10 @@ export const languages = ["en-US", "pl-PL", "de-DE", "es-ES", "fr-FR", "it-IT", 
 export const resolveLanguage = (s) => languages.find((l) => l.slice(0, 2) === String(s ?? "").slice(0, 2)) || languages[0];
 
 const words = {
+  f_compare: "Compare A|Porównaj A|Vergleiche A|Comparar A|Comparer A|Confronta A|Comparar A",
+  f_difference: "Difference A − B|Różnica A − B|Differenz A − B|Diferencia A − B|Différence A − B|Differenza A − B|Diferença A − B",
+  f_percent: "A − B as % of B|A − B w % względem B|A − B in % von B|A − B en % de B|A − B en % de B|A − B in % di B|A − B em % de B",
+  positiveA: "Require A > 0|Wymagaj A > 0|A > 0 erforderlich|Exigir A > 0|Exiger A > 0|Richiedi A > 0|Exigir A > 0",
   virtualMeter: "Virtual meter|Licznik wirtualny|Virtueller Zähler|Contador virtual|Compteur virtuel|Contatore virtuale|Contador virtual",
   switchSource: "On/off entity|Encja włącz/wyłącz|Ein/Aus-Entität|Entidad de encendido/apagado|Entité marche/arrêt|Entità on/off|Entidade ligar/desligar",
   fixedPower: "Power when on (W)|Moc po włączeniu (W)|Leistung im Betrieb (W)|Potencia al encender (W)|Puissance en marche (W)|Potenza da acceso (W)|Potência quando ligado (W)",

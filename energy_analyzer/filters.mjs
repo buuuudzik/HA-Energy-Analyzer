@@ -1,3 +1,7 @@
+const isEntity = id => typeof id === "string" && /^[a-z0-9_]+\.[a-z0-9_]+$/.test(id);
+const paired = field => ["compare","difference","percent"].includes(field);
+const operators = ["=","!=","<",">","<=",">="];
+
 export function normalizeRule(root) {
   let count = 0;
   function visit(r, depth) {
@@ -8,10 +12,18 @@ export function normalizeRule(root) {
     }
     const {entity, field, attribute, op} = r;
     const value = String(r.value ?? "").trim();
-    if (typeof entity !== "string" || !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(entity) ||
-        !["state","attribute","age"].includes(field) ||
+    if (!isEntity(entity) || !operators.includes(op)) throw Error("Invalid filter condition");
+    if (paired(field)) {
+      if (!isEntity(r.other) || (r.positive !== undefined && typeof r.positive !== "boolean"))
+        throw Error("Invalid comparison");
+      const threshold = field === "compare" ? "0" : value.replace(",", ".");
+      if (!threshold || threshold.length > 255 || !Number.isFinite(Number(threshold)))
+        throw Error("Invalid difference threshold");
+      return {entity, field, other:r.other, op, value:threshold, positive:r.positive === true};
+    }
+    if (!["state","attribute","age"].includes(field) ||
         (field === "attribute" && (typeof attribute !== "string" || !attribute.trim())) ||
-        !["=","!=","<",">","<=",">="].includes(op) || !value || value.length > 255 ||
+        !value || value.length > 255 ||
         (field === "age" && (["=","!="].includes(op) || Number(value) < 0 || Number(value) > 525600)) ||
         (!["=","!="].includes(op) && !Number.isFinite(Number(value)))) throw Error("Invalid filter condition");
     return {entity, field, op, value, ...(field === "attribute" && {attribute:attribute.trim()})};
@@ -22,7 +34,35 @@ export function normalizeRule(root) {
 const leaves = r => r.rules ? r.rules.flatMap(leaves) : [r];
 // Recorder can timestamp the initial snapshot at the query boundary.
 export const lookback = rule => Math.max(0,...leaves(rule).filter(r => r.field === "age").map(r => Number(r.value)*60000+1000));
-export const dependencies = rule => [...new Set(leaves(rule).map(r => r.entity))];
+export const dependencies = rule => [...new Set(leaves(rule).flatMap(r => paired(r.field) ? [r.entity,r.other] : [r.entity]))];
+
+const power = new Map([["W",1],["kW",1000],["MW",1e6]]);
+function numeric(row) {
+  const raw = row?.s;
+  if (!["string","number"].includes(typeof raw) || !String(raw).trim()) return null;
+  const n = Number(String(raw).replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+}
+
+// A is the reference unit for absolute differences. B is the percentage baseline.
+function comparison(rule, states) {
+  const first = states.get(rule.entity), second = states.get(rule.other);
+  const a = numeric(first), b = numeric(second);
+  const unit = first?.a?.unit_of_measurement ?? "", otherUnit = second?.a?.unit_of_measurement ?? "";
+  const result = {a,b,unit,otherUnit,delta:null,percent:null};
+  if (a == null || b == null) return result;
+  let base = b;
+  if (unit !== otherUnit) {
+    if (!power.has(unit) || !power.has(otherUnit)) return result;
+    base *= power.get(otherUnit)/power.get(unit);
+  }
+  // Suppress subtraction noise at strict thresholds such as 0.6 - 0.1 > 0.5.
+  const delta = Number((a-base).toPrecision(13));
+  if (Number.isFinite(delta)) result.delta = delta;
+  if (base !== 0 && Number.isFinite(delta/base*100))
+    result.percent = Number((delta/Math.abs(base)*100).toPrecision(13));
+  return result;
+}
 
 function evaluate(rule, states, time) {
   if (rule.rules) {
@@ -30,6 +70,15 @@ function evaluate(rule, states, time) {
     const all = rule.mode === "all";
     if (values.includes(!all)) return rule.mode === "any";
     return values.includes(null) ? null : rule.mode !== "any";
+  }
+  if (paired(rule.field)) {
+    const {a,delta,percent} = comparison(rule,states);
+    if (rule.positive && a != null && a <= 0) return false;
+    const value = rule.field === "percent" ? percent : delta;
+    if (value == null) return null;
+    const limit = Number(rule.value);
+    return {"=":value===limit, "!=":value!==limit, "<":value<limit, ">":value>limit,
+      "<=":value<=limit, ">=":value>=limit}[rule.op];
   }
   const row = states.get(rule.entity);
   if (!row || row.s == null || ["unknown","unavailable"].includes(row.s)) return null;
@@ -133,6 +182,7 @@ export function liveFilter({fields,rule}, snapshot, time) {
   const rows = items.map(field => {
     const row = states.get(field.entity);
     const result = test ? evaluate(field,states,time) : undefined;
+    if (paired(field.field)) return {pair:comparison(field,states), result};
     if (!row) return {current:null,options:[],attributes:[],result};
     const attributes = field.field === "attribute" ? Object.keys(row.a).filter(k => scalar(row.a[k])).sort() : [];
     let current = row.s;

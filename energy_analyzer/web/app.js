@@ -364,6 +364,7 @@ function filterDialog(filter) {
     const fields = rows.map(row => ({
       entity:$("[data-key=entity]",row).value,
       field:$("[data-key=field]",row).value,
+      other:$("[data-key=other]",row)?.value,
       attribute:$("[data-key=attribute]",row)?.value.trim()
     }));
     if (!test && !fields.some(f => f.entity.includes("."))) return;
@@ -372,13 +373,22 @@ function filterDialog(filter) {
       try {
         const response = await api("api/filter-live",{method:"POST",body:JSON.stringify(test ? {rule} : {fields})});
         if (version !== generation || !form.isConnected) return;
-        response.rows.forEach(({current,options,attributes,result},i) => {
+        response.rows.forEach(({current,options,attributes,result,pair},i) => {
           const row = rows[i], value = $("[data-key=value]",row);
           const attrs = $("datalist",row);
           if (attrs) attrs.innerHTML = attributes.map(a => `<option value="${esc(a)}"></option>`).join("");
           const info = $("[data-current]",row);
           info.replaceChildren();
           if (!fields[i].entity) return;
+          if (pair) {
+            const fmt = (v,u) => v == null ? "—" : v.toLocaleString(lang,{maximumFractionDigits:6}) + (u ? " " + u : "");
+            const {a,b,unit,otherUnit,delta,percent} = pair;
+            const readings = ["A " + fmt(a,unit),"B " + fmt(b,otherUnit),"Δ " + fmt(delta,unit),fmt(percent,"%")];
+            info.innerHTML = `<span>${t("liveNow")} <b>${esc(readings.join(" · "))}</b></span><strong data-verdict>${test ? verdict(result) : ""}</strong>`;
+            const suffix = $("[data-unit]",row);
+            if (suffix) suffix.textContent = unit;
+            return;
+          }
           const age = fields[i].field === "age";
           const display = current == null ? "—" : age ? number(lang,current,2)+" min" : String(current);
           info.innerHTML = `<span>${t("liveNow")} <b>${esc(display)}</b></span><strong data-verdict>${test ? verdict(result) : ""}</strong>`;
@@ -416,7 +426,7 @@ function filterDialog(filter) {
   form.closest("dialog").addEventListener("close",invalidate,{once:true});
 
   function entityPicker(input) {
-    const list = $("[data-picker]",input.closest(".filter-rule"));
+    const list = document.getElementById(input.getAttribute("aria-controls"));
     let items = [], cursor = -1, poll, request = 0;
     const hide = () => {
       request++;
@@ -485,9 +495,25 @@ function filterDialog(filter) {
         ${r.rules.map((child,j) => renderNode(child,r,j)).join("")}
         <div class="row"><button type="button" data-leaf="${i}">${icon("plus")}${t("condition")}</button>
         <button type="button" data-group="${i}">${icon("plus")}${t("group")}</button></div></fieldset>`;
+      const fields = select("field",["state","attribute","age","compare","difference","percent"]);
+      if (["compare","difference","percent"].includes(r.field)) {
+        const operand = (key,label) => {
+          const id = "picker-"+i+"-"+key;
+          return `<div class="row operand"><b>${label}</b>
+            ${input(key,"sensor."+label.toLowerCase(),`aria-label="${label}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="${id}"`)}
+            <div data-picker id="${id}" role="listbox" hidden></div></div>`;
+        };
+        return `<div class="row filter-rule paired">
+          ${fields}${select("op",["=","!=","<",">","<=",">="])}
+          ${r.field === "compare" ? "<b>B</b>" : input("value",r.field === "percent" ? "5" : "0.5",'inputmode="decimal" aria-label="Δ"')}
+          ${r.field === "percent" ? "<b>%</b>" : r.field === "difference" ? "<b data-unit></b>" : ""}${remove}
+          ${operand("entity","A")}${operand("other","B")}
+          <label class="check"><input type="checkbox" data-i="${i}" data-key="positive" ${r.positive ? "checked" : ""}>${t("positiveA")}</label>
+          <div class="row" data-current></div></div>`;
+      }
       const age = r.field === "age";
       return `<div class="row filter-rule">${input("entity","binary_sensor.charging",'autocomplete="off" role="combobox" aria-expanded="false" aria-controls="picker-'+i+'"')}
-        ${select("field",["state","attribute","age"])}
+        ${fields}
         ${r.field === "attribute" ? input("attribute","hvac_action",'list="attributes-'+i+'"') + `<datalist id="attributes-${i}"></datalist>` : ""}
         ${select("op",age ? ["<",">","<=",">="] : ["=","!=","<",">","<=",">="])}
         ${input("value",age ? "min" : "on / home / 20",age ? 'type="number" step="any" min="0" max="525600"' : "")}${remove}
@@ -496,17 +522,17 @@ function filterDialog(filter) {
     }
     const tree = $("[data-tree]",form);
     tree.innerHTML = renderNode(rule);
-    $$("[data-key=entity]",tree).forEach(entityPicker);
+    $$("[data-key=entity],[data-key=other]",tree).forEach(entityPicker);
     refresh();
     $$("[data-key]",tree).forEach(el => el.oninput = () => {
       const {r} = nodes[el.dataset.i], key = el.dataset.key;
-      r[key] = el.value;
-      if (key === "entity" || key === "attribute") {
+      r[key] = key === "positive" ? el.checked : el.value;
+      if (key === "entity" || key === "other" || key === "attribute") {
         $("[data-current]",el.closest(".filter-rule")).replaceChildren();
         refresh();
       } else if (key !== "field") refresh();
       if (key === "field") {
-        r.op = r.field === "age" ? "<" : "=";
+        r.op = r.field === "age" ? "<" : ["compare","difference","percent"].includes(r.field) ? ">" : "=";
         r.value = "";
         draw();
       }

@@ -1,4 +1,4 @@
-# Energy Analyzer 0.5.0
+# Energy Analyzer 0.6.0
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -9,6 +9,8 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 ![Analysis](screenshots/analysis.png)
 
 ## Features
+
+**Two-entity filters** compare A with B, A − B with a threshold in A’s unit, or 100 × (A − B) / |B| with a percentage. Select **Require A > 0** to exclude idle readings. At 10.6 kW vs 10 kW the difference is 0.6 kW (6%). W, kW and MW convert automatically. Incompatible units and percentages with B = 0 give an unknown result.
 
 **Meters → Virtual meter** creates a device with power (W) and cumulative energy (kWh) in the Energy Analyzer integration. Install or update the integration as described under Dashboard cards and restart Core. Select a binary source and enter its fixed power. A 100 W load running for 30 minutes adds 0.05 kWh. Power follows state changes, energy updates every 30 seconds and at each transition. Unknown states and Core downtime are excluded. Keep the generated entity IDs for statistics.
 
@@ -87,6 +89,8 @@ npm run dev                   # http://127.0.0.1:8099, demo meters work offline
 
 ## Polski
 
+**Filtry dwóch encji** pozwalają porównać A z B, różnicę A − B z progiem w jednostce A lub 100 × (A − B) / |B| z progiem procentowym. Dla ładowarki zewnętrznej A i wewnętrznej B wybierz **A − B w % względem B**, ustaw **> 5** i zaznacz **Wymagaj A > 0**. Przy 10,6 kW i 10 kW różnica wynosi 0,6 kW (6%). Możesz też wybrać **Różnica A − B** i podać **0,5**. W, kW i MW przeliczają się automatycznie. Niezgodne jednostki i procent przy B = 0 dają brak danych.
+
 **Liczniki → Licznik wirtualny** tworzy w integracji Energy Analyzer urządzenie z mocą (W) i energią narastającą (kWh). Zainstaluj lub zaktualizuj integrację zgodnie z instrukcją dla kart i uruchom ponownie Core. Wybierz encję dwustanową i podaj stałą moc. Urządzenie o mocy 100 W przez 30 minut zużyje 0,05 kWh. Moc zmienia się wraz ze stanem, a energia aktualizuje się co 30 sekund i przy każdej zmianie. Okresy bez danych i przerwy w pracy Core są pomijane. Zachowaj wygenerowane identyfikatory encji na potrzeby statystyk.
 
 Wyszukaj encję po identyfikatorze, aby zobaczyć jej stan. Wybierz podpowiedź lub wpisz własną wartość. **Testuj teraz** sprawdza filtr bez zapisywania.
@@ -121,6 +125,8 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 
 ## Deutsch
 
+**Filter mit zwei Entitäten** vergleichen A mit B oder prüfen A − B in der Einheit von A oder in Prozent von |B|. Optional muss A positiv sein. Bei B = 0 ist der Prozentwert unbekannt.
+
 **Virtueller Zähler** unter Zähler: Integration Energy Analyzer installieren oder aktualisieren und Core neu starten. Eine Ein/Aus-Entität und die feste Leistung angeben. Das Gerät zeigt W und kWh. Bei unbekanntem Zustand oder gestopptem Core wird keine Energie gezählt.
 
 Die Entitätssuche zeigt aktuelle Zustände. Wert auswählen oder eingeben und mit **Jetzt testen** ohne Speichern prüfen.
@@ -142,6 +148,8 @@ Abrechnungen und PDFs zeigen Fixkosten, Restbetrag, verbleibende kWh je Zone und
 Beim Ändern des Abrechnungstags zeigt die Vorschau den aktuellen Zeitraum minutengenau an.
 
 ## Español
+
+**Filtros de dos entidades** comparan A con B o evalúan A − B en la unidad de A o como porcentaje de |B|. Se puede exigir A > 0. Con B = 0 el porcentaje es desconocido.
 
 **Contador virtual** en Contadores. Instala o actualiza la integración Energy Analyzer y reinicia Core. Elige una entidad binaria e indica su potencia fija. El dispositivo muestra W y kWh. No se cuenta energía si se desconoce el estado o Core está detenido.
 
@@ -165,6 +173,8 @@ Al cambiar el día de facturación, la vista previa muestra el periodo actual co
 
 ## Français
 
+**Filtres à deux entités** pour comparer A à B ou évaluer A − B dans l’unité de A ou en pourcentage de |B|. On peut exiger A > 0. Si B = 0, le pourcentage est inconnu.
+
 **Compteur virtuel** dans Compteurs. Installez ou mettez à jour l’intégration Energy Analyzer et redémarrez Core. Sélectionnez une entité binaire et sa puissance fixe. L’appareil affiche les W et les kWh. Le calcul est suspendu si l’état est inconnu ou si Core est arrêté.
 
 La recherche affiche les états actuels. Choisissez ou saisissez une valeur et cliquez sur **Tester maintenant** sans enregistrer.
@@ -187,6 +197,8 @@ En modifiant le jour de facturation, l’aperçu indique la période en cours à
 
 ## Italiano
 
+**Filtri con due entità** per confrontare A con B o valutare A − B nell’unità di A o in percentuale di |B|. Si può richiedere A > 0. Con B = 0 la percentuale è sconosciuta.
+
 **Contatore virtuale** in Contatori. Installa o aggiorna l’integrazione Energy Analyzer e riavvia Core. Seleziona un’entità binaria e indica la potenza fissa. Il dispositivo mostra W e kWh. Il conteggio è sospeso se lo stato è sconosciuto o Core è fermo.
 
 La ricerca mostra gli stati attuali. Scegli o inserisci un valore e premi **Prova ora** senza salvare.
@@ -208,6 +220,8 @@ I conguagli e i PDF mostrano quote fisse, costo residuo, kWh residui per fascia 
 Modificando il giorno di fatturazione, l’anteprima mostra il periodo corrente con precisione al minuto.
 
 ## Português
+
+**Filtros de duas entidades** comparam A com B ou avaliam A − B na unidade de A ou em percentagem de |B|. Pode exigir A > 0. Com B = 0 a percentagem é desconhecida.
 
 **Contador virtual** em Contadores. Instale ou atualize a integração Energy Analyzer e reinicie o Core. Escolha uma entidade binária e indique a potência fixa. O dispositivo mostra W e kWh. A contagem para quando o estado é desconhecido ou o Core está desligado.
 

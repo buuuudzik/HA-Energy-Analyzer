@@ -1,7 +1,7 @@
 import { pdfText } from "./pdf.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRuntime, VERSION } from "./runtime.mjs";
+import { createRuntime } from "./runtime.mjs";
 import { createApp } from "./server.mjs";
 import { localTime, HOUR } from "./tariff.mjs";
 
@@ -36,7 +36,7 @@ function fakeHa({ connected = true, withoutReadings = [], currentTime = NOW, mis
         else for (let t = start; t < end; t += 300000) rows.push({ start: new Date(t).toISOString(), change: t === missingChange ? null : 0.05 });
         return { [id]: rows };
       }
-      if (type === "energy_analyzer/status") return { version: VERSION };
+      if (type === "energy_analyzer/status") return { version: "0.5.0" };
       throw new Error("unexpected " + type);
     },
   };
@@ -444,4 +444,28 @@ test("virtual meter bridge and widget permissions follow configuration changes",
   assert.deepEqual(result.entities, ["sensor.energy_analyzer_hall_1234_energy","switch.hall","sensor.b"]);
   await runtime.configure(config);
   assert.deepEqual(runtime.virtualMeters(), []);
+});
+
+test("comparison filters keep both entity dependencies in backups and widget permissions",async()=>{
+  const ha=fakeHa(), call=ha.call;
+  ha.call=async(type,data)=>{
+    if(type!=="history/history_during_period") return call(type,data);
+    assert.deepEqual(data.entity_ids,["sensor.wall","sensor.car"]);
+    return {"sensor.wall":[{lu:0,s:"5"}],"sensor.car":[{lu:0,s:"4"}]};
+  };
+  const {runtime}=memoryRuntime(ha);
+  await runtime.start();
+  const next=structuredClone(config);
+  next.filters=[{id:"diff",name:"Diff",rule:{entity:"sensor.wall",other:"sensor.car",field:"difference",op:">",value:"0,5",positive:true}}];
+  next.meters[0].filterId="diff";
+  await runtime.configure(next);
+  await runtime.restore(runtime.backup());
+  assert.equal(runtime.config().filters[0].rule.value,"0.5");
+  const result=await runtime.widgetAnalysis({target:"ab",view:"today"});
+  assert.deepEqual(result.entities,["sensor.a","sensor.b","sensor.wall","sensor.car"]);
+});
+
+test("Core reports the bundled integration version independently of the app release",async()=>{
+  const {runtime}=memoryRuntime();
+  assert.equal(await runtime.loaded(),true);
 });

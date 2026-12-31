@@ -41,3 +41,45 @@ test("draft uses fresh states, attribute options, age and the same three-valued 
   assert.equal(run().result,false);
   assert.equal(liveFilter({fields:[{entity:"sensor.missing"}]},snapshot,0).rows[0].current,null);
 });
+
+const pair = {entity:"sensor.wall",other:"sensor.car",field:"percent",op:">",value:"5",positive:true};
+const compare = (a,b,change={},unit="kW") => liveFilter({rule:{...pair,...change}},[
+  {entity_id:pair.entity,state:String(a),attributes:{unit_of_measurement:"kW"}},
+  {entity_id:pair.other,state:String(b),attributes:{unit_of_measurement:unit}},
+],0);
+
+test("paired live readings convert power to A units and respect strict relative and absolute thresholds",()=>{
+  const result = compare(10.6,10000,{},"W");
+  assert.equal(result.result,true);
+  assert.equal(result.rows[0].pair.delta,0.6);
+  assert.equal(result.rows[0].pair.percent,6);
+  assert.equal(compare(10.5,10).result,false);
+  assert.equal(compare(2.1,2).result,false);
+  assert.equal(compare(2.1,2,{op:">="}).result,true);
+  const absolute = {field:"difference",value:"0,5"};
+  assert.equal(compare(1.1,0.6,absolute).result,false);
+  assert.equal(compare(1.11,0.6,absolute).result,true);
+  assert.equal(compare(1,0,absolute).result,true);
+  assert.equal(compare(0,-1,absolute).result,false);
+  assert.equal(compare(0,-1,{...absolute,positive:false}).result,true);
+  assert.equal(compare(1,1000,{field:"compare",op:"="},"W").result,true);
+  assert.equal(compare(1,2,{field:"compare",op:"<"}).result,true);
+});
+
+test("unknown pair measurements, incompatible units and zero baseline stay unknown",()=>{
+  for (const b of ["unknown","unavailable","",0]) assert.equal(compare(2,b).result,null);
+  assert.equal(compare(10,12,{},"kWh").result,null);
+  for (const change of [{other:"bad"},{other:undefined},{value:"5%"},{positive:"false"}])
+    assert.throws(()=>normalizeRule({...pair,...change}));
+  const rule = normalizeRule({mode:"none",rules:[pair]});
+  assert.equal(timeline(rule,{"sensor.wall":[{lu:0,s:"5"}]},0,1000)[0].value,null);
+});
+
+test("paired history reacts to either source including simultaneous changes",()=>{
+  const row = (lu,s,unit) => ({lu,s,a:{unit_of_measurement:unit}});
+  const spans = timeline(normalizeRule(pair),{
+    "sensor.wall":[row(0,"10.5","kW"),row(30,"0","kW"),row(50,"11","kW")],
+    "sensor.car":[row(0,"10000","W"),row(10,"9000","W"),row(20,"unavailable","W"),row(50,"10000","W")]
+  },0,60000);
+  assert.deepEqual(spans.map(s=>[s.t,s.value]),[[0,false],[10000,true],[20000,null],[30000,false],[50000,true]]);
+});
