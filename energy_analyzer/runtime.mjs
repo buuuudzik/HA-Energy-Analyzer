@@ -1,4 +1,4 @@
-import { liveFilter, lookback, dependencies, timeline, filteredHours } from "./filters.mjs";
+import { liveFilter, lookback, needsAttributes, dependencies, timeline, filteredHours } from "./filters.mjs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -7,7 +7,7 @@ import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invo
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.6.1";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -71,13 +71,17 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
   }
 
   async function statistics(entity, start, end, period) {
-    const result = await ha.call("recorder/statistics_during_period", {
+    const read = () => recorder(() => ha.call("recorder/statistics_during_period", {
       start_time: new Date(start).toISOString(),
       end_time: new Date(end).toISOString(),
       statistic_ids: [entity],
       period,
       types: ["change"],
       units: { energy: "kWh" },
+    }));
+    const result = await read().catch(error => {
+      if (!/connection closed/i.test(error.message)) throw error;
+      return read();
     });
     return (result?.[entity] ?? [])
       .filter((row) => row.change != null)
@@ -116,14 +120,8 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
 
   function series(entity, start, end) {
     const key = entity + "|" + start + "|" + end;
-    const hit = cache.get(key);
     const ttl = end < now() - 2 * HOUR ? 3600000 : 60000;
-    if (hit && now() - hit.at < ttl) return hit.promise;
-    const promise = fetchSeries(entity, start, end);
-    if (cache.size > 300) cache.delete(cache.keys().next().value);
-    cache.set(key, { at: now(), promise });
-    promise.catch(() => cache.delete(key));
-    return promise;
+    return cached(key,ttl,()=>fetchSeries(entity,start,end));
   }
 
   function ruleFor(item) {
@@ -132,24 +130,92 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
   function sources(t) {
     return [...new Set([...t.meters.flatMap(m => m.virtual ? [m.entity, m.virtual.source] : [m.entity]), ...[...t.meters,t].map(ruleFor).filter(Boolean).flatMap(dependencies)])];
   }
+  // Bound recorder work across concurrent dashboard, panel and settlement requests.
+  const pending = [];
+  let active = 0;
+  async function recorder(task) {
+    if (active >= 2) await new Promise(resolve => pending.push(resolve));
+    else active++;
+    try {
+      await ha.waitForConnection?.();
+      return await task();
+    } finally {
+      if (pending.length) pending.shift()();
+      else active--;
+    }
+  }
+
+  function cached(key, ttl, load) {
+    const hit = cache.get(key);
+    if (hit && now()-hit.at < ttl) return hit.promise;
+    const promise = load();
+    if (cache.size >= 300) cache.delete(cache.keys().next().value);
+    cache.set(key,{at:now(),promise});
+    const discard = () => { if (cache.get(key)?.promise === promise) cache.delete(key); };
+    // Share in-flight work but do not retain huge arrays of rapidly flipping states.
+    promise.then(rows => { if (rows.length > 10000) discard(); }, discard);
+    return promise;
+  }
+
   async function historyFor(rule, range) {
     const start = range.start, end = Math.min(range.end,now());
     if (start >= end) return [];
     const key = JSON.stringify([rule,start,range.end]);
-    const hit = cache.get(key);
-    if (hit && now()-hit.at < 60000) return hit.promise;
-    const promise = ha.call("history/history_during_period", {
-      entity_ids:dependencies(rule), start_time:new Date(start - lookback(rule)).toISOString(), end_time:new Date(end).toISOString(),
-      significant_changes_only:false, minimal_response:false, include_start_time_state:true
-    }).then(history => timeline(rule,history,start,end));
-    if (cache.size > 300) cache.delete(cache.keys().next().value);
-    cache.set(key,{at:now(),promise});
-    promise.catch(() => cache.delete(key));
-    return promise;
+    return cached(key, 60000, async () => {
+      const ids = dependencies(rule), back = lookback(rule);
+      const attributes = needsAttributes(rule);
+      const spans = [];
+      // Age rules must retain the actual last update, not a synthetic daily snapshot.
+      const carry = new Map();
+      const first = start-back;
+      let window = (attributes ? 6 : 24)*HOUR;
+      let retries = 3;
+      async function read(from, to, retry = true) {
+        let history;
+        try {
+          history = await recorder(() => ha.call("history/history_during_period", {
+            entity_ids:ids, start_time:new Date(back && from !== first ? from-1 : from).toISOString(), end_time:new Date(to).toISOString(),
+            significant_changes_only:false, minimal_response:false, no_attributes:!attributes,
+            include_start_time_state:!back || from === first
+          }));
+        } catch (error) {
+          if (!/connection closed|timeout/i.test(error.message) || retries-- <= 0) throw error;
+          if (to-from <= HOUR) {
+            if (!retry) throw error;
+            return read(from,to,false);
+          }
+          // Resume only the failed interval with a smaller response.
+          const middle = from + Math.floor((to-from)/2);
+          window = Math.min(window,middle-from);
+          const left = await read(from,middle);
+          return left.concat(await read(middle,to));
+        }
+        if (back) {
+          for (const id of ids) {
+            const rows = history[id] ?? [];
+            if (carry.has(id)) history[id] = [carry.get(id),...rows];
+            if (rows.length) carry.set(id,rows.at(-1));
+          }
+        }
+        return to <= start ? [] : timeline(rule,history,Math.max(start,from),to);
+      }
+      for (let from=first; from<end;) {
+        const to = Math.min(end,from+window);
+        const part = !back && to < now()-HOUR
+          ? await cached(JSON.stringify(["span",rule,from,to]),3600000,()=>read(from,to))
+          : await read(from,to);
+        for (const span of part) {
+          if (spans.at(-1)?.value === span.value) spans.at(-1).end = span.end;
+          else spans.push({...span});
+        }
+        from = to;
+      }
+      return spans;
+    });
   }
   async function meterSeries(meter, range, scope, sumRule) {
     const rules = [ruleFor(meter),sumRule].filter(Boolean);
-    const spans = rules.length ? await historyFor({mode:"all",rules},range) : null;
+    const spans = rules.length ? await historyFor(rules.length === 1 ? rules[0] : {mode:"all",rules},range) : null;
     const reading = await rawSeries(meter,range,scope,spans);
     if (!spans) return reading;
     return {meter, hours:filteredHours(reading.hours,spans,range.end), incomplete:spans.some(s => s.value === null)};
@@ -168,17 +234,30 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         if (ms % HOUR && ms >= range.start && ms < range.end) boundaries.add(Math.floor(ms / HOUR) * HOUR);
       }
     }
+    // Batch boundary hours, but never read more than a week of detail at once.
+    const needed = hours.filter(row => boundaries.has(row.t) && !row.samples);
+    const byHour = new Map();
+    for (let i=0; i<needed.length;) {
+      const from = needed[i++].t;
+      while (i<needed.length && needed[i].t-from < 168*HOUR) i++;
+      const to = needed[i-1].t + HOUR;
+      const key = ["detail",meter.entity,from,to].join("|");
+      const samples = await cached(key,3600000,()=>statistics(meter.entity,from,to,"5minute"))
+        .catch(error => {
+          if (/connection closed|timeout|disconnected/i.test(error.message)) throw error;
+          return [];
+        });
+      for (const sample of samples) {
+        const t = Math.floor(sample.t/HOUR)*HOUR;
+        if (!boundaries.has(t)) continue;
+        if (!byHour.has(t)) byHour.set(t,[]);
+        byHour.get(t).push(sample);
+      }
+    }
     const enriched = [];
     for (const row of hours) {
-      if (!boundaries.has(row.t) || row.samples) { enriched.push(row); continue; }
-      const key = "detail|" + meter.entity + "|" + row.t;
-      let hit = cache.get(key);
-      if (!hit || now() - hit.at > 3600000) {
-        if (cache.size > 300) cache.delete(cache.keys().next().value);
-        hit = { at: now(), promise: statistics(meter.entity, row.t, row.t + HOUR, "5minute").catch(() => []) };
-        cache.set(key, hit);
-      }
-      const samples = (await hit.promise).filter(s => s.t >= row.t && s.t < row.t + HOUR).sort((a,b) => a.t-b.t);
+      if (!byHour.has(row.t) || row.samples) { enriched.push(row); continue; }
+      const samples = byHour.get(row.t).sort((a,b) => a.t-b.t);
       const full = samples.length === 12 && samples.every((s,i) => s.t === row.t + i * FIVE_MINUTES)
         && Math.abs(samples.reduce((sum,s) => sum + s.kwh, 0) - row.kwh) < 1e-6;
       enriched.push(full ? { ...row, samples } : row);

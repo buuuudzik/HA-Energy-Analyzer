@@ -283,6 +283,8 @@ table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
 [data-chart] .row { margin-bottom: .6rem; }
 .filter-rule [data-current], [data-picker] { flex: 1 0 100%; min-width: 0; font-size: .85rem; overflow-wrap: anywhere; }
 .filter-rule [data-current]:empty { display: none; }
+[data-pass=true] [data-verdict] { color: var(--accent); }
+[data-pass=false] [data-verdict], [data-live-status][data-pass=false] { color: var(--warn); }
 [data-current] button { padding: .2rem .6rem; font-size: inherit; max-width: 100%; white-space: normal; }
 [data-current] b, [data-live-status], [data-picker] b { color: var(--accent); }
 [data-picker] { max-height: 14rem; overflow: auto; border: 1px solid var(--line); border-radius: .5rem; }

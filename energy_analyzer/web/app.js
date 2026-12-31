@@ -350,11 +350,12 @@ function filterDialog(filter) {
     }, {wide:true});
   const status = $("[data-live-status]",form);
   let generation = 0, timer;
-  const verdict = value => value == null ? t("liveUnknown") : String(value).toUpperCase();
+  const verdict = value => t(value == null ? "liveUnknown" : value ? "livePass" : "liveFail");
   function invalidate() {
     generation++;
     clearTimeout(timer);
     status.textContent = "";
+    delete status.dataset.pass;
     $$("[data-verdict]",form).forEach(el => el.textContent = "");
   }
   function refresh(test = false) {
@@ -371,7 +372,7 @@ function filterDialog(filter) {
     if (test) status.textContent = "…";
     timer = setTimeout(async () => {
       try {
-        const response = await api("api/filter-live",{method:"POST",body:JSON.stringify(test ? {rule} : {fields})});
+        const response = await api("api/filter-live",{method:"POST",body:JSON.stringify(test ? {rule} : {fields,draft:rule})});
         if (version !== generation || !form.isConnected) return;
         response.rows.forEach(({current,options,attributes,result,pair},i) => {
           const row = rows[i], value = $("[data-key=value]",row);
@@ -379,19 +380,21 @@ function filterDialog(filter) {
           if (attrs) attrs.innerHTML = attributes.map(a => `<option value="${esc(a)}"></option>`).join("");
           const info = $("[data-current]",row);
           info.replaceChildren();
+          if (result === undefined) delete info.dataset.pass;
+          else info.dataset.pass = String(result);
           if (!fields[i].entity) return;
           if (pair) {
             const fmt = (v,u) => v == null ? "—" : v.toLocaleString(lang,{maximumFractionDigits:6}) + (u ? " " + u : "");
             const {a,b,unit,otherUnit,delta,percent} = pair;
             const readings = ["A " + fmt(a,unit),"B " + fmt(b,otherUnit),"Δ " + fmt(delta,unit),fmt(percent,"%")];
-            info.innerHTML = `<span>${t("liveNow")} <b>${esc(readings.join(" · "))}</b></span><strong data-verdict>${test ? verdict(result) : ""}</strong>`;
+            info.innerHTML = `<span>${t("liveNow")} <b>${esc(readings.join(" · "))}</b></span><strong data-verdict>${result === undefined ? "" : verdict(result)}</strong>`;
             const suffix = $("[data-unit]",row);
             if (suffix) suffix.textContent = unit;
             return;
           }
           const age = fields[i].field === "age";
           const display = current == null ? "—" : age ? number(lang,current,2)+" min" : String(current);
-          info.innerHTML = `<span>${t("liveNow")} <b>${esc(display)}</b></span><strong data-verdict>${test ? verdict(result) : ""}</strong>`;
+          info.innerHTML = `<span>${t("liveNow")} <b>${esc(display)}</b></span><strong data-verdict>${result === undefined ? "" : verdict(result)}</strong>`;
           const pick = v => {
             value.value = v;
             value.dispatchEvent(new Event("input"));
@@ -413,7 +416,10 @@ function filterDialog(filter) {
             }
           }
         });
-        if (test) status.textContent = verdict(response.result)+" · "+new Date(response.time).toLocaleTimeString(lang,{timeZone:data.timeZone});
+        if (response.result !== undefined) {
+          status.dataset.pass = String(response.result);
+          status.textContent = verdict(response.result)+" · "+new Date(response.time).toLocaleTimeString(lang,{timeZone:data.timeZone});
+        }
       } catch (e) {
         if (version === generation) status.textContent = e.message;
       }

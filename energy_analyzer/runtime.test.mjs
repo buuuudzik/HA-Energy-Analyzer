@@ -469,3 +469,109 @@ test("Core reports the bundled integration version independently of the app rele
   const {runtime}=memoryRuntime();
   assert.equal(await runtime.loaded(),true);
 });
+
+const heating = {mode:"all",rules:[
+  {entity:"binary_sensor.preparing",field:"state",op:"=",value:"on"},
+  {entity:"device_tracker.car",field:"state",op:"=",value:"home"},
+  {entity:"sensor.wall_power",field:"state",op:">",value:"0"},
+  {entity:"sensor.car_power",field:"state",op:"=",value:"0"},
+]};
+const filteredConfig = rule => ({...config,filters:[{id:"heat",name:"Heating",rule}],
+  meters:config.meters.map(m=>({...m,filterId:"heat"}))});
+
+test("monthly heating filter bounds traffic, shares concurrent reads and batches detail", async t=>{
+  const ha=fakeHa(), original=ha.call;
+  const {runtime}=memoryRuntime(ha);
+  let queries=0, events=0, detail=0, maxRows=0;
+  ha.call=async(type,data)=>{
+    if(type!=="history/history_during_period"){
+      if(data?.period==="5minute") detail++;
+      return original(type,data);
+    }
+    queries++;
+    assert.equal(data.no_attributes,true);
+    assert.equal(data.include_start_time_state,true);
+    const start=Date.parse(data.start_time),end=Date.parse(data.end_time);
+    assert.ok(end-start<=24*HOUR);
+    const [prepare,tracker,wall,car]=data.entity_ids;
+    const history={[prepare]:[{lu:start/1000,s:"on"}],[tracker]:[{lu:start/1000,s:"home"}],[wall]:[],[car]:[]};
+    for(let ms=start;ms<end;ms+=10000){
+      history[wall].push({lu:ms/1000,s:String(8+(ms%70000)/100000)});
+      history[car].push({lu:ms/1000,s:ms%HOUR<HOUR/2?"0.00":"8"});
+    }
+    events+=history[wall].length*2+2;
+    maxRows=Math.max(maxRows,history[wall].length*2+2);
+    return history;
+  };
+  await runtime.start();
+  await runtime.configure(filteredConfig(heating));
+  const request={target:"a",view:"custom",from:"2026-01-01",to:"2026-01-31"};
+  const [a,b]=await Promise.all([runtime.analysis(request),runtime.analysis(request)]);
+  assert.equal(a.totals.kwh,372);
+  assert.equal(b.totals.kwh,372);
+  assert.equal(queries,31);
+  assert.equal(detail,5);
+  assert.equal(events,535742);
+  assert.equal(maxRows,17282);
+  await runtime.analysis(request);
+  assert.equal(queries,31);
+  assert.equal(detail,5);
+  t.diagnostic(JSON.stringify({queries,detail,events,maxRows,kwh:a.totals.kwh}));
+});
+
+test("retry smaller history windows after disconnect without gaps or duplicate energy",async()=>{
+  const ha=fakeHa(), original=ha.call, windows=[];
+  const {runtime}=memoryRuntime(ha);
+  let interrupted=false, waits=0;
+  ha.waitForConnection=async()=>{if(interrupted){waits++;interrupted=false;}};
+  ha.call=async(type,data)=>{
+    if(type!=="history/history_during_period")return original(type,data);
+    const from=Date.parse(data.start_time), to=Date.parse(data.end_time);
+    windows.push((to-from)/HOUR);
+    if(windows.length===1){interrupted=true;throw Error("Home Assistant connection closed");}
+    return {"sensor.wall":[{lu:from/1000,s:"1"}]};
+  };
+  await runtime.start();
+  await runtime.configure(filteredConfig({entity:"sensor.wall",field:"state",op:">",value:"0"}));
+  const result=await runtime.analysis({target:"a",view:"custom",from:"2026-01-01",to:"2026-01-02"});
+  assert.deepEqual(windows,[24,12,12,12,12]);
+  assert.equal(waits,1);
+  assert.equal(result.totals.kwh,48);
+});
+
+test("age expiry survives history boundaries and failed history isn't cached",async()=>{
+  const ha=fakeHa(), original=ha.call;
+  const {runtime}=memoryRuntime(ha);
+  const start=localTime(2026,1,1,0,TZ);
+  let calls=0;
+  ha.call=async(type,data)=>{
+    if(type!=="history/history_during_period")return original(type,data);
+    if(++calls===1)throw Error("Access denied");
+    if(!data.include_start_time_state)return {};
+    return {"sensor.wall":[{lu:(start+23.5*HOUR)/1000,s:"1"}]};
+  };
+  await runtime.start();
+  await runtime.configure(filteredConfig({entity:"sensor.wall",field:"age",op:"<",value:"60"}));
+  const request={id:"heat",from:"2026-01-01",to:"2026-01-02"};
+  await assert.rejects(runtime.preview(request),/Access denied/);
+  const spans=await runtime.preview(request);
+  assert.deepEqual(spans.map(s=>[(s.t-start)/HOUR,s.value]),[[0,null],[23.5,true],[24.5,false]]);
+});
+
+test("many meters share a bounded recorder queue",async()=>{
+  const ha=fakeHa(), original=ha.call;
+  let active=0,peak=0;
+  ha.call=async(type,data)=>{
+    active++;
+    peak=Math.max(peak,active);
+    await new Promise(resolve=>setImmediate(resolve));
+    active--;
+    return original(type,data);
+  };
+  const {runtime}=memoryRuntime(ha);
+  await runtime.start();
+  const meters=Array.from({length:8},(_,i)=>({...config.meters[0],name:"M"+i,id:"m"+i,entity:"sensor.m"+i}));
+  await runtime.configure({...config,meters,sums:[{...config.sums[0],meters:meters.map(m=>m.id)}]});
+  await runtime.analysis({target:"ab",view:"today"});
+  assert.equal(peak,2);
+});

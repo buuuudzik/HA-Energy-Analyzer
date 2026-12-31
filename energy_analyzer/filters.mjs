@@ -34,6 +34,7 @@ export function normalizeRule(root) {
 const leaves = r => r.rules ? r.rules.flatMap(leaves) : [r];
 // Recorder can timestamp the initial snapshot at the query boundary.
 export const lookback = rule => Math.max(0,...leaves(rule).filter(r => r.field === "age").map(r => Number(r.value)*60000+1000));
+export const needsAttributes = rule => leaves(rule).some(r => r.field === "attribute" || paired(r.field));
 export const dependencies = rule => [...new Set(leaves(rule).flatMap(r => paired(r.field) ? [r.entity,r.other] : [r.entity]))];
 
 const power = new Map([["W",1],["kW",1000],["MW",1e6]]);
@@ -66,10 +67,13 @@ function comparison(rule, states) {
 
 function evaluate(rule, states, time) {
   if (rule.rules) {
-    const values = rule.rules.map(r => evaluate(r, states, time));
-    const all = rule.mode === "all";
-    if (values.includes(!all)) return rule.mode === "any";
-    return values.includes(null) ? null : rule.mode !== "any";
+    let missing = false;
+    for (const child of rule.rules) {
+      const value = evaluate(child, states, time);
+      if (value === null) missing = true;
+      else if (value === (rule.mode !== "all")) return rule.mode === "any";
+    }
+    return missing ? null : rule.mode !== "any";
   }
   if (paired(rule.field)) {
     const {a,delta,percent} = comparison(rule,states);
@@ -86,8 +90,12 @@ function evaluate(rule, states, time) {
   if (rule.field === "attribute") v = Object.hasOwn(row.a ?? {}, rule.attribute) ? row.a[rule.attribute] : null;
   if (rule.field === "age") v = (time - row.lu * 1000) / 60000;
   if (v == null || typeof v === "object") return null;
-  if (rule.op === "=") return String(v) === rule.value;
-  if (rule.op === "!=") return String(v) !== rule.value;
+  if (rule.op === "=" || rule.op === "!=") {
+    // Recorder can report the same numeric zero as "0", "0.0" or "0.00".
+    const zero = rule.field === "state" && /^(sensor|number|input_number)\./.test(rule.entity)
+      && /^[-+]?0+([.,]0+)?$/.test(rule.value) && numeric(row) === 0;
+    return (zero || String(v) === rule.value) === (rule.op === "=");
+  }
   const n = Number(v), target = Number(rule.value);
   if (!String(v).trim() || !Number.isFinite(n)) return null;
   return {"<":n<target, ">":n>target, "<=":n<=target, ">=":n>=target}[rule.op];
@@ -95,31 +103,37 @@ function evaluate(rule, states, time) {
 
 // Evaluate between events, including expiry of an update without a new state.
 export function timeline(rule, history, start, end) {
-  const events = new Map([[start, []]]);
-  const states = new Map();
-  for (const id of dependencies(rule)) {
-    const ages = leaves(rule).filter(r => r.entity === id && r.field === "age");
-    for (const row of history[id] ?? []) {
-      const t = row.lu * 1000;
-      if (!Number.isFinite(t) || t >= end) continue;
-      const at = Math.max(start,t);
-      if (!events.has(at)) events.set(at, []);
-      events.get(at).push([id,row]);
-      for (const r of ages) {
-        const expiry = t + Number(r.value)*60000;
-        if (expiry > start && expiry < end && !events.has(expiry)) events.set(expiry, []);
+  // Merge chronological Recorder streams in place. Keep only one cursor per
+  // entity instead of copying every event into a second, sorted time index.
+  const states = new Map(), spans = [];
+  const fields = leaves(rule);
+  const streams = dependencies(rule).map(id => ({
+    id, rows:history[id] ?? [], index:0,
+    ages:fields.filter(r => r.entity === id && r.field === "age").map(r => Number(r.value)*60000),
+  }));
+  for (let t=start; t<end;) {
+    let stop = end;
+    for (const stream of streams) {
+      const {id,rows,ages} = stream;
+      while (stream.index < rows.length) {
+        const row = rows[stream.index], at = row.lu*1000;
+        if (at > t) {
+          stop = Math.min(stop,at);
+          break;
+        }
+        if (Number.isFinite(at)) states.set(id,row);
+        stream.index++;
+      }
+      for (const age of ages) {
+        const expiry = states.get(id)?.lu*1000 + age;
+        if (expiry > t) stop = Math.min(stop,expiry);
       }
     }
-  }
-  const times = [...events.keys()].sort((a,b) => a-b);
-  const spans = [];
-  times.forEach((t,i) => {
-    for (const [id,row] of events.get(t)) states.set(id,row);
-    const stop = times[i+1] ?? end;
-    const value = evaluate(rule, states, (t+stop)/2);
+    const value = evaluate(rule,states,(t+stop)/2);
     if (spans.at(-1)?.value === value) spans.at(-1).end = stop;
-    else if (stop > t) spans.push({t,end:stop,value});
-  });
+    else spans.push({t,end:stop,value});
+    t = stop;
+  }
   return spans;
 }
 
@@ -172,8 +186,12 @@ function choices(field, row, current) {
 }
 
 // Only return requested fields, never the full get_states response.
-export function liveFilter({fields,rule}, snapshot, time) {
-  const test = rule ? normalizeRule(rule) : null;
+export function liveFilter({fields,rule,draft}, snapshot, time) {
+  let test = rule ? normalizeRule(rule) : null;
+  if (!test && draft) {
+    // Reuse the live preview request for a verdict once the draft is complete.
+    try { test = normalizeRule(draft); } catch { /* Still editing: show values only. */ }
+  }
   const items = test ? leaves(test) : fields;
   if (!Array.isArray(items) || items.length > 64) throw Error("Invalid filter fields");
   const states = new Map(snapshot.map(s => [s.entity_id, {

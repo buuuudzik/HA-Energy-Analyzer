@@ -4,10 +4,23 @@ export function createHomeAssistant({ token, core = "http://supervisor/core", So
   websocketUrl.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 
   let liveCall;
+  const waiting = new Set();
   return {
     call(type, data) {
       if (!liveCall) throw new Error("Home Assistant is disconnected");
       return liveCall(type, data);
+    },
+    // Only the read-only recorder calls wait for a reconnect. Never replay a command.
+    async waitForConnection() {
+      if (liveCall) return;
+      await new Promise((resolve, reject) => {
+        const wake = () => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => {
+          waiting.delete(wake);
+          reject(new Error("Home Assistant is disconnected"));
+        }, 5000);
+        waiting.add(wake);
+      });
     },
     connect({ ready, connection }) {
       if (!token || !Socket) {
@@ -49,6 +62,8 @@ export function createHomeAssistant({ token, core = "http://supervisor/core", So
             delay = 1000;
             liveCall = call;
             ready(config);
+            for (const wake of waiting) wake();
+            waiting.clear();
           } catch (error) {
             if (!stopped && current === socket) {
               connection(false, error.message);

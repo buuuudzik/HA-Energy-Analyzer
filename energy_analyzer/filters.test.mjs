@@ -83,3 +83,18 @@ test("paired history reacts to either source including simultaneous changes",()=
   },0,60000);
   assert.deepEqual(spans.map(s=>[s.t,s.value]),[[0,false],[10000,true],[20000,null],[30000,false],[50000,true]]);
 });
+
+test("live draft gives a verdict without a second request, including numeric zero",()=>{
+  const fields=[{entity:"sensor.power",field:"state",op:"=",value:"0"}];
+  const draft={mode:"all",rules:fields};
+  for(const [state,expected] of [["0",true],["0.00",true],["0.0",true],["8",false],["unknown",null]]){
+    const live=liveFilter({fields,draft},[{entity_id:"sensor.power",state}],0);
+    assert.equal(live.result,expected);
+    assert.equal(live.rows[0].result,expected);
+    assert.equal(timeline(draft,{"sensor.power":[{s:state,lu:0}]},0,1)[0].value,expected);
+  }
+  fields[0].value="";
+  const result=liveFilter({fields,draft},[{entity_id:"sensor.power",state:"8"}],0);
+  assert.equal(result.result,undefined);
+  assert.equal(result.rows[0].current,"8");
+});
