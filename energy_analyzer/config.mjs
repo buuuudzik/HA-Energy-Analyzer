@@ -5,6 +5,23 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ENTITY = /^[a-z_]+\.[a-z0-9_]+$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
 
+function powerSources(m) {
+  const result = {}, used = new Set();
+  for (const kind of ["power", "reactive"]) {
+    const ids = list(m[kind], kind, 3);
+    if (!ids.length) continue;
+    if (ids.length !== 1 && ids.length !== 3) fail("Expected one or three power sensors");
+    for (const id of ids) {
+      if (typeof id !== "string" || !/^sensor\.[a-z0-9_]+$/.test(id) || id === m.entity || used.has(id))
+        fail("Invalid or duplicate power sensor");
+      used.add(id);
+    }
+    result[kind] = [...ids];
+  }
+  if (result.reactive && m.reverseQ === true) result.reverseQ = true;
+  return result;
+}
+
 function meterSource(m, i) {
   if (m.virtual == null)
     return {entity: ENTITY.test(m.entity ?? "") ? m.entity : fail("Meter " + (m.name ?? i + 1) + " needs an energy entity.")};
@@ -176,6 +193,7 @@ export function validate(input) {
     id: id(m.id, "Meter " + (i + 1)),
     name: text(m.name, "Meter name"),
     ...meterSource(m, i),
+    ...powerSources(m),
     billingDay: integer(m.billingDay ?? 1, "Billing day", 1, 28),
     adjustments: list(m.adjustments, "Adjustments", 200).map(adjustment),
     tariffs: list(m.tariffs, "Meter tariffs", 100).filter((t) => tariffIds.has(t)),

@@ -74,8 +74,8 @@ export function demoConfig(language = "en", year = new Date().getFullYear()) {
   return {
     tariffs: [previous, tariff, garage],
     meters: [
-      { id: "house", name: label("house", language), entity: "demo.house_energy", billingDay: 15, tariffs: [previous.id, tariff.id] },
-      { id: "heat_pump", name: label("heatPump", language), entity: "demo.heat_pump_energy", billingDay: 15, tariffs: [previous.id, tariff.id] },
+      { id: "house", name: label("house", language), entity: "demo.house_energy", power: [1,2,3].map(i=>"sensor.demo_p"+i), reactive: [1,2,3].map(i=>"sensor.demo_q"+i), billingDay: 15, tariffs: [previous.id, tariff.id] },
+      { id: "heat_pump", name: label("heatPump", language), entity: "demo.heat_pump_energy", power:["sensor.demo_p"], reactive:["sensor.demo_q"], billingDay: 15, tariffs: [previous.id, tariff.id] },
       { id: "garage", name: label("garage", language), entity: "demo.garage_energy", billingDay: 1, tariffs: [garage.id] },
     ],
     sums: [{ id: "house_total", name: label("houseAndPump", language), meters: ["house", "heat_pump"], billingDay: 15 }],

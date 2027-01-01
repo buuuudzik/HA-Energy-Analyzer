@@ -575,3 +575,22 @@ test("many meters share a bounded recorder queue",async()=>{
   await runtime.analysis({target:"ab",view:"today"});
   assert.equal(peak,2);
 });
+
+test("power analysis only queries configured sensors and asks for initial values with units", async () => {
+  const {runtime,ha}=memoryRuntime();
+  await runtime.start();
+  await runtime.configure({...config,meters:[{...config.meters[0],power:["sensor.main_w"]},config.meters[1]]});
+  const original=ha.call;
+  ha.call=async(type,data)=>{
+    if(type!=="history/history_during_period")return original(type,data);
+    assert.deepEqual(data.entity_ids,["sensor.main_w"]);
+    assert.equal(data.include_start_time_state,true);
+    assert.equal(data.no_attributes,false);
+    return {"sensor.main_w":[{lu:Date.parse(data.start_time)/1000,s:"1.2",a:{unit_of_measurement:"kW"}}]};
+  };
+  const result=await runtime.power({meter:"a",kind:"power",hours:1,entity_ids:["sensor.other"]});
+  assert.equal(result.series[0].mean,1200);
+  await assert.rejects(runtime.power({meter:"b",kind:"power",hours:1}),/Missing/);
+  await assert.rejects(runtime.power({meter:"nope",kind:"power",hours:1}),/Unknown/);
+  await runtime.stop();
+});

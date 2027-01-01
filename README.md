@@ -1,4 +1,4 @@
-# Energy Analyzer 0.6.1
+# Energy Analyzer 0.7.0
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -9,6 +9,12 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 ![Analysis](screenshots/analysis.png)
 
 ## Features
+
+**Active and reactive power**. In Meters → Edit, add one sensor or L1/L2/L3 independently for active power (W, kW) and signed reactive power (var, kvar). The active power tab shows peaks, time-weighted averages and time above an adjustable threshold. The reactive tab separates inductive and capacitive energy. Reverse the sign if inductive Q is negative on your meter. With both measurements, the estimated inductive excess is max(0, Q − P × tan φ) over simultaneous positive imports. Set the target according to your contract. This estimate does not size equipment.
+
+Both tabs use raw Recorder history for up to seven days per query. Gaps are excluded. The total requires all phases. The chart retains extrema at reduced resolution. Energy billing filters and manual energy corrections do not alter power readings.
+
+[Active power preview](screenshots/power.png) · [Reactive power preview](screenshots/reactive.png)
 
 **Two-entity filters** compare A with B, A − B with a threshold in A’s unit, or 100 × (A − B) / |B| with a percentage. Select **Require A > 0** to exclude idle readings. At 10.6 kW vs 10 kW the difference is 0.6 kW (6%). W, kW and MW convert automatically. Incompatible units and percentages with B = 0 give an unknown result.
 
@@ -89,6 +95,12 @@ npm run dev                   # http://127.0.0.1:8099, demo meters work offline
 
 ## Polski
 
+**Moc czynna i bierna**. W sekcji Liczniki → Edytuj dodaj po jednej encji sumarycznej lub po trzy encje L1/L2/L3 niezależnie dla mocy czynnej (W, kW) i biernej (var, kvar). Jeśli licznik podaje ujemną moc indukcyjną, zaznacz odwrócenie znaku. Zakładki korzystają z historii Recorder z maksymalnie 7 dni na zapytanie. Suma wymaga kompletu faz. Średnie są ważone czasem, bez przerw w pomiarach. Korekty energii i filtry rozliczeń nie zmieniają odczytów mocy.
+
+Próg pracy określa, od jakiej mocy liczyć czas pracy i średnią podczas pracy. Zestawienie pików pokazuje najwyższy pomiar i lokalne maksima oddalone od siebie o co najmniej 5 minut. Szacunkowa nadwyżka indukcyjna wynosi max(0, Q − P × tg φ) dla równoczesnych odczytów przy P > 0. Ustaw tg φ zgodnie z umową. Wynik nie służy do doboru urządzenia.
+
+[Podgląd mocy czynnej](screenshots/power.png) · [Podgląd mocy biernej](screenshots/reactive.png)
+
 **Filtry dwóch encji** pozwalają porównać A z B, różnicę A − B z progiem w jednostce A lub 100 × (A − B) / |B| z progiem procentowym. Dla ładowarki zewnętrznej A i wewnętrznej B wybierz **A − B w % względem B**, ustaw **> 5** i zaznacz **Wymagaj A > 0**. Przy 10,6 kW i 10 kW różnica wynosi 0,6 kW (6%). Możesz też wybrać **Różnica A − B** i podać **0,5**. W, kW i MW przeliczają się automatycznie. Niezgodne jednostki i procent przy B = 0 dają brak danych.
 
 **Liczniki → Licznik wirtualny** tworzy w integracji Energy Analyzer urządzenie z mocą (W) i energią narastającą (kWh). Zainstaluj lub zaktualizuj integrację zgodnie z instrukcją dla kart i uruchom ponownie Core. Wybierz encję dwustanową i podaj stałą moc. Urządzenie o mocy 100 W przez 30 minut zużyje 0,05 kWh. Moc zmienia się wraz ze stanem, a energia aktualizuje się co 30 sekund i przy każdej zmianie. Okresy bez danych i przerwy w pracy Core są pomijane. Zachowaj wygenerowane identyfikatory encji na potrzeby statystyk.
@@ -125,6 +137,8 @@ Aplikacja Home Assistant do analizy zużycia energii w taryfach strefowych. Tary
 
 ## Deutsch
 
+Im Zählereditor je einen Sensor oder drei Phasen für Wirkleistung (W, kW) und Blindleistung (var, kvar) zuordnen. Die Ansichten zeigen Spitzen, zeitgewichtete Mittel und eine geschätzte Kompensation für bis zu sieben Tage.
+
 **Filter mit zwei Entitäten** vergleichen A mit B oder prüfen A − B in der Einheit von A oder in Prozent von |B|. Optional muss A positiv sein. Bei B = 0 ist der Prozentwert unbekannt.
 
 **Virtueller Zähler** unter Zähler: Integration Energy Analyzer installieren oder aktualisieren und Core neu starten. Eine Ein/Aus-Entität und die feste Leistung angeben. Das Gerät zeigt W und kWh. Bei unbekanntem Zustand oder gestopptem Core wird keine Energie gezählt.
@@ -148,6 +162,8 @@ Abrechnungen und PDFs zeigen Fixkosten, Restbetrag, verbleibende kWh je Zone und
 Beim Ändern des Abrechnungstags zeigt die Vorschau den aktuellen Zeitraum minutengenau an.
 
 ## Español
+
+En el editor del contador añade uno o tres sensores para cada potencia, activa (W, kW) y reactiva (var, kvar). Consulta picos, medias ponderadas por tiempo y compensación estimada durante un máximo de siete días.
 
 **Filtros de dos entidades** comparan A con B o evalúan A − B en la unidad de A o como porcentaje de |B|. Se puede exigir A > 0. Con B = 0 el porcentaje es desconocido.
 
@@ -173,6 +189,8 @@ Al cambiar el día de facturación, la vista previa muestra el periodo actual co
 
 ## Français
 
+Dans le compteur, ajoutez un ou trois capteurs pour chaque puissance, active (W, kW) et réactive (var, kvar). Consultez les pics, les moyennes pondérées par durée et la compensation estimée sur sept jours maximum.
+
 **Filtres à deux entités** pour comparer A à B ou évaluer A − B dans l’unité de A ou en pourcentage de |B|. On peut exiger A > 0. Si B = 0, le pourcentage est inconnu.
 
 **Compteur virtuel** dans Compteurs. Installez ou mettez à jour l’intégration Energy Analyzer et redémarrez Core. Sélectionnez une entité binaire et sa puissance fixe. L’appareil affiche les W et les kWh. Le calcul est suspendu si l’état est inconnu ou si Core est arrêté.
@@ -197,6 +215,8 @@ En modifiant le jour de facturation, l’aperçu indique la période en cours à
 
 ## Italiano
 
+Nel contatore aggiungi uno o tre sensori per ogni potenza, attiva (W, kW) e reattiva (var, kvar). Visualizza picchi, medie ponderate nel tempo e compensazione stimata per un massimo di sette giorni.
+
 **Filtri con due entità** per confrontare A con B o valutare A − B nell’unità di A o in percentuale di |B|. Si può richiedere A > 0. Con B = 0 la percentuale è sconosciuta.
 
 **Contatore virtuale** in Contatori. Installa o aggiorna l’integrazione Energy Analyzer e riavvia Core. Seleziona un’entità binaria e indica la potenza fissa. Il dispositivo mostra W e kWh. Il conteggio è sospeso se lo stato è sconosciuto o Core è fermo.
@@ -220,6 +240,8 @@ I conguagli e i PDF mostrano quote fisse, costo residuo, kWh residui per fascia 
 Modificando il giorno di fatturazione, l’anteprima mostra il periodo corrente con precisione al minuto.
 
 ## Português
+
+No contador, adicione um ou três sensores para cada potência, ativa (W, kW) e reativa (var, kvar). Consulte picos, médias ponderadas pelo tempo e compensação estimada até sete dias.
 
 **Filtros de duas entidades** comparam A com B ou avaliam A − B na unidade de A ou em percentagem de |B|. Pode exigir A > 0. Com B = 0 a percentagem é desconhecida.
 

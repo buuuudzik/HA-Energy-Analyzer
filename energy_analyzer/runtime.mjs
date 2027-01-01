@@ -1,3 +1,4 @@
+import { analyzePower, scale } from "./power.mjs";
 import { liveFilter, lookback, needsAttributes, dependencies, timeline, filteredHours } from "./filters.mjs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -7,7 +8,7 @@ import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invo
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.6.1";
+export const VERSION = "0.7.0";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -387,6 +388,11 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
           .then((rows) => new Set(rows.map((r) => r.statistic_id)), () => null);
         entityCache = {
           at: now(),
+          sensors: states.filter(s => s.entity_id.startsWith("sensor.")).flatMap(s => {
+            const unit = s.attributes?.unit_of_measurement;
+            const kind = ["power","reactive"].find(k => scale(k,unit));
+            return kind ? [{id:s.entity_id,name:s.attributes.friendly_name ?? s.entity_id,kind,unit}] : [];
+          }),
           list: states
             .filter((s) => s.entity_id.startsWith("sensor.") &&
               (s.attributes?.device_class === "energy" || ENERGY_UNITS.includes(s.attributes?.unit_of_measurement)))
@@ -475,6 +481,18 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       if (!rule) throw Error("Unknown filter");
       return historyFor(rule,resolveRange({view:"custom",from,to},now(),timeZone));
     },
+    async power(request, cancelled = () => false) {
+      const meter = config.meters.find(m => m.id === request.meter);
+      if (!meter) throw Error("Unknown meter");
+      if (!connected && !meter.entity.startsWith("demo.")) throw Error("Home Assistant is disconnected");
+      return analyzePower(meter,request,now(),timeZone,(ids,from,to) => {
+        if (cancelled()) throw Error("Request cancelled");
+        return recorder(() => ha.call("history/history_during_period", {
+          entity_ids:ids, start_time:new Date(from).toISOString(), end_time:new Date(to).toISOString(),
+          significant_changes_only:false, minimal_response:false, no_attributes:false, include_start_time_state:true,
+        }));
+      });
+    },
     async panel() {
       const year = Number(keyOf(now(), timeZone).slice(0, 4));
       return {
@@ -486,6 +504,7 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
         timeZone,
         today: keyOf(now(), timeZone),
         entities: await energyEntities(),
+        powerSensors: connected ? entityCache.sensors ?? [] : [],
         holidays: { [year]: holidayList(year, config.holidays), [year + 1]: holidayList(year + 1, config.holidays) },
       };
     },

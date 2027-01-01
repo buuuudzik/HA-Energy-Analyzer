@@ -102,6 +102,7 @@ const staticFiles = new Map([
   ["", ["index.html", "text/html"]],
   ["index.html", ["index.html", "text/html"]],
   ["app.js", ["app.js", "text/javascript"]],
+  ["power.js", ["power.js", "text/javascript"]],
   ["chart.js", ["chart.js", "text/javascript"]],
   ["locale.js", ["locale.js", "text/javascript"]],
   ["templates.js", ["templates.js", "text/javascript"]],
@@ -166,6 +167,7 @@ export function createApp(runtime, { home = "/homeassistant", local = false, ing
       }
       if (request.method === "POST" && path === "api/filter-live") return json(response, 200, await runtime.live(await body(request, 100000)));
       if (request.method === "POST" && path === "api/filter") return json(response, 200, await runtime.preview(await body(request)));
+      if (request.method === "POST" && path === "api/power") return json(response, 200, await runtime.power(await body(request, 10000), () => response.destroyed));
       if (request.method === "POST" && path === "api/analysis") return json(response, 200, await runtime.analysis(await body(request)));
       if (request.method === "POST" && path === "api/settlement-simulation") return json(response, 200, await runtime.simulateSettlement(await body(request, 10_000)));
       if (request.method === "PUT" && path === "api/config") {

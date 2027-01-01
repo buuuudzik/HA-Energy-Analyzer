@@ -1,3 +1,4 @@
+import { powerFields, bindPower, readPower, powerView } from "./power.js";
 import { languages, resolveLanguage, t as translate, list, number, money, day } from "./locale.js";
 import { chartSvg, esc, rangeLabel, splitBar, zoneName } from "./chart.js";
 import { TEMPLATES, tariffTemplate } from "./templates.js";
@@ -7,6 +8,8 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const clone = (value) => structuredClone(value);
 const paths = {
+  power: "M2 12h5l3-9 4 18 3-9h5",
+  reactive: "M2 12h20M2 12C6-6 10 30 14 12S20 10 22 12",
   filters: "M3 4h18l-7 9v6l-4 2v-8z",
   analysis: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   meters: "M12 13l4-4M3.5 17a9 9 0 1 1 17 0M12 13h.01",
@@ -100,14 +103,16 @@ const allIds = () => new Set([...data.config.meters, ...data.config.sums, ...dat
 
 // ---------- layout ----------
 function render() {
-  const tabs = ["analysis", "meters", "filters", "tariffs", "invoices", "settlements", "settings"];
+  state.powerController?.abort();
+  const tabs = ["analysis", "power", "reactive", "meters", "filters", "tariffs", "invoices", "settlements", "settings"];
   if (!tabs.includes(state.tab)) state.tab = "analysis";
   $("header").innerHTML = `<div class="brand"><img src="icon.svg" alt=""><strong>Energy Analyzer</strong>
     ${data.connected || data.config.meters.every((m) => m.entity.startsWith("demo.")) ? "" : `<span class="pill warn">${icon("alert")}${t("disconnected")}</span>`}</div>
-    <nav>${tabs.map((tab) => `<button data-tab="${tab}" ${tab === state.tab ? 'aria-current="page"' : ""}>${icon(tab)}<span>${t(tab)}</span></button>`).join("")}</nav>`;
+    <nav>${tabs.map((tab) => `<button data-tab="${tab}" aria-label="${t(tab)}" title="${t(tab)}" ${tab === state.tab ? 'aria-current="page"' : ""}>${icon(tab)}<span>${t(tab)}</span></button>`).join("")}</nav>`;
   $$("header [data-tab]").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; location.hash = state.tab; render(); }));
   const main = $("main");
-  ({ analysis: renderAnalysis, meters: renderMeters, filters: renderFilters, tariffs: renderTariffs, invoices: renderInvoices, settlements: renderSettlements, settings: renderSettings })[state.tab](main);
+  const showPower = () => powerView(main, {data, lang, t, api, state, icon, navigate: () => $("header [data-tab=meters]").click()});
+  ({ power: showPower, reactive: showPower, analysis: renderAnalysis, meters: renderMeters, filters: renderFilters, tariffs: renderTariffs, invoices: renderInvoices, settlements: renderSettlements, settings: renderSettings })[state.tab](main);
   adjustmentsPanel(main);
   for (const chart of $$(".chart",main)) {
     const bars = $$("[data-energy-bar]",chart);
@@ -688,12 +693,13 @@ function meterDialog(meter, virtual = !!meter?.virtual) {
     <label>${t("entity")}<input name="entity" required list="entities" value="${esc(m.entity)}" placeholder="sensor.energy_total" autocomplete="off"></label>
     <datalist id="entities">${data.entities.map((e) => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.unit)}${e.statistics === false ? " · " + t("noStatistics") : ""}</option>`).join("")}</datalist>
     `}
-    ${filterField(m)}${billingDayField(m.billingDay)}
+    ${powerFields(m,data,t)}${filterField(m)}${billingDayField(m.billingDay)}
     <fieldset><legend>${t("meterTariffs")}</legend>${tariffChecks(m.tariffs)}<p class="hint">${t("meterTariffsHint")}</p></fieldset>`,
     async (form) => {
       const next = clone(data.config);
       const item = {
         filterId: form.filterId.value,
+        ...readPower(form),
         adjustments: meter?.adjustments ?? [],
         id: meter?.id ?? slug(form.name.value, allIds()),
         name: form.name.value,
@@ -708,6 +714,7 @@ function meterDialog(meter, virtual = !!meter?.virtual) {
       await saveConfig(next);
       if (!meter) state.target = item.id;
     });
+  bindPower(form);
   if (virtual) {
     const list = $("#outputs", form);
     api("api/filter-entities").then(rows => {

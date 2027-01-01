@@ -291,3 +291,26 @@ table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
 [data-picker] [role=option] { display: flex; justify-content: space-between; gap: .75rem; cursor: pointer; padding: .5rem; }
 [data-picker] b { max-width: 40%; text-align: right; }
 [data-picker] [role=option]:hover, [data-picker] [aria-selected] { background: color-mix(in srgb,var(--accent) 12%,transparent); }
+
+.power-config [hidden], .power-tools [hidden] {display:none}
+.power-config, .power-plot, .power-results, .power-tools > * {min-width:0}
+.power-tools {align-items:end}
+.power-tools label {margin:0}
+.power-tools select,.power-tools input {max-width:100%}
+.power-stats {display:flex;flex-wrap:wrap;gap:1rem}
+.power-stats > div {flex:1 1 125px;border-left:3px solid var(--accent);padding-left:.8rem}
+.power-stats > div:first-child {border-color:#dd8c22}
+.power-stats strong {display:block;font-size:clamp(1.15rem,2vw,1.55rem);font-variant-numeric:tabular-nums}
+.power-results small {color:var(--muted);overflow-wrap:anywhere}
+.power-graph {touch-action:pan-y;cursor:crosshair}
+.power-graph text {fill:var(--muted);font:11px system-ui}
+.power-readout {display:flex;gap:.45rem 1rem;flex-wrap:wrap;padding:.65rem;background:var(--bg);border-radius:8px;font-size:.88rem;font-variant-numeric:tabular-nums}
+.power-table {overflow:auto}
+.power-table td {white-space:nowrap}
+.power-table table {width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+.power-table th,.power-table td {padding:.6rem .8rem;border-bottom:1px solid var(--line)}
+.power-table th:first-child {text-align:left;white-space:nowrap}
+.power-table thead {color:var(--muted);font-size:.87rem}
+.power-peaks button {flex:1 1 125px;flex-direction:column;gap:.15rem}
+.power-peaks b {color:var(--accent)}
+@media(max-width:640px){nav button {padding-inline:.5rem}nav{justify-content:space-between}}
