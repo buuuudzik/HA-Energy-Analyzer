@@ -9,8 +9,11 @@ function powerSources(m) {
   const result = {}, used = new Set();
   for (const kind of ["power", "reactive"]) {
     const ids = list(m[kind], kind, 3);
-    if (!ids.length) continue;
-    if (ids.length !== 1 && ids.length !== 3) fail("Expected one or three power sensors");
+    if (kind === "power" && m.powerDifference === true) {
+      if (ids.length !== 2) fail("Expected two sensors for A − B");
+      result.powerDifference = true;
+    } else if (!ids.length) continue;
+    else if (ids.length !== 1 && ids.length !== 3) fail("Expected one or three power sensors");
     for (const id of ids) {
       if (typeof id !== "string" || !/^sensor\.[a-z0-9_]+$/.test(id) || id === m.entity || used.has(id))
         fail("Invalid or duplicate power sensor");
@@ -18,6 +21,7 @@ function powerSources(m) {
     }
     result[kind] = [...ids];
   }
+  if (result.power && m.filterId && m.filterPower === false) result.filterPower = false;
   if (result.reactive && m.reverseQ === true) result.reverseQ = true;
   return result;
 }

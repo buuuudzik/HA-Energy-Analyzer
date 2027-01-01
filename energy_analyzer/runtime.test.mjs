@@ -594,3 +594,40 @@ test("power analysis only queries configured sensors and asks for initial values
   await assert.rejects(runtime.power({meter:"nope",kind:"power",hours:1}),/Unknown/);
   await runtime.stop();
 });
+
+test("active power difference follows meter filter transitions between readings", async () => {
+  const {runtime,ha}=memoryRuntime();
+  await runtime.start();
+  const next=filteredConfig({entity:"binary_sensor.run",field:"state",op:"=",value:"on"});
+  const meter=next.meters[0];
+  Object.assign(meter,{power:["sensor.p1","sensor.p2"],powerDifference:true,reactive:["sensor.q"]});
+  await runtime.configure(next);
+  const original=ha.call, start=NOW-HOUR;
+  const sample=(minutes,s,unit="W")=>({lu:start/1000+minutes*60,s:String(s),a:{unit_of_measurement:unit}});
+  ha.call=async(type,data)=>{
+    if(type!=="history/history_during_period")return original(type,data);
+    if(data.entity_ids.includes("binary_sensor.run"))return {
+      "binary_sensor.run":[sample(0,"off"),sample(10,"on"),sample(30,"unknown"),sample(40,"off"),sample(50,"on")],
+    };
+    return {
+      "sensor.p1":[sample(0,1,"kW"),sample(45,50)],
+      "sensor.p2":[sample(0,200),sample(20,400),sample(35,"unavailable"),sample(49,100)],
+      "sensor.q":[sample(0,400,"var")],
+    };
+  };
+  const request={meter:"a",kind:"power",hours:1};
+  const {series:[s]}=await runtime.power(request);
+  assert.deepEqual(s.points.map(([t,v])=>[(t-start)/60000,v]),[[0,0],[10,800],[20,600],[30,null],[40,0],[50,-50]]);
+  assert.equal(s.duration,50*60000);
+  assert.equal(s.mean,270);
+  assert.equal(s.working,20*60000);
+  assert.equal(s.workMean,700);
+  const reactive=await runtime.power({...request,kind:"reactive"});
+  assert.equal(reactive.series[0].mean,400);
+  assert.equal(reactive.paired,20*60000);
+  assert.equal(reactive.meanExcess,120);
+  meter.filterPower=false;
+  await runtime.configure(next);
+  assert.equal((await runtime.power(request)).series[0].points[0][1],800);
+  await runtime.stop();
+});

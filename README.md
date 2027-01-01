@@ -1,4 +1,4 @@
-# Energy Analyzer 0.7.0
+# Energy Analyzer 0.7.1
 
 [![Add Energy Analyzer to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbuuuudzik%2FHA-Energy-Analyzer)
 
@@ -12,7 +12,7 @@ Home Assistant app for time-of-use electricity analysis. Define tariffs by hour,
 
 **Active and reactive power**. In Meters → Edit, add one sensor or L1/L2/L3 independently for active power (W, kW) and signed reactive power (var, kvar). The active power tab shows peaks, time-weighted averages and time above an adjustable threshold. The reactive tab separates inductive and capacitive energy. Reverse the sign if inductive Q is negative on your meter. With both measurements, the estimated inductive excess is max(0, Q − P × tan φ) over simultaneous positive imports. Set the target according to your contract. This estimate does not size equipment.
 
-Both tabs use raw Recorder history for up to seven days per query. Gaps are excluded. The total requires all phases. The chart retains extrema at reduced resolution. Energy billing filters and manual energy corrections do not alter power readings.
+Both tabs use raw Recorder history for up to seven days per query. Gaps are excluded. The total requires all phases. The chart retains extrema at reduced resolution. For **Difference A − B**, select two active power sensors. The meter filter applies to active power by default and can be disabled independently. False yields 0 W, unknown leaves a gap. Negative results are preserved. Reactive power and manual energy adjustments are independent.
 
 [Active power preview](screenshots/power.png) · [Reactive power preview](screenshots/reactive.png)
 
@@ -95,7 +95,7 @@ npm run dev                   # http://127.0.0.1:8099, demo meters work offline
 
 ## Polski
 
-**Moc czynna i bierna**. W sekcji Liczniki → Edytuj dodaj po jednej encji sumarycznej lub po trzy encje L1/L2/L3 niezależnie dla mocy czynnej (W, kW) i biernej (var, kvar). Jeśli licznik podaje ujemną moc indukcyjną, zaznacz odwrócenie znaku. Zakładki korzystają z historii Recorder z maksymalnie 7 dni na zapytanie. Suma wymaga kompletu faz. Średnie są ważone czasem, bez przerw w pomiarach. Korekty energii i filtry rozliczeń nie zmieniają odczytów mocy.
+**Moc czynna i bierna**. W sekcji Liczniki → Edytuj dodaj po jednej encji sumarycznej lub po trzy encje L1/L2/L3 niezależnie dla mocy czynnej (W, kW) i biernej (var, kvar). Jeśli licznik podaje ujemną moc indukcyjną, zaznacz odwrócenie znaku. Zakładki korzystają z historii Recorder z maksymalnie 7 dni na zapytanie. Suma wymaga kompletu faz. Średnie są ważone czasem, bez przerw w pomiarach. W trybie **Różnica A − B** wskaż dwie encje mocy czynnej. Filtr licznika działa domyślnie także na moc czynną. Możesz wyłączyć tę opcję w edytorze licznika. Gdy filtr zwraca fałsz, moc wynosi 0 W. Nieznany wynik pozostawia lukę. Ujemna różnica pozostaje widoczna. Filtr nie zmienia odczytów mocy biernej.
 
 Próg pracy określa, od jakiej mocy liczyć czas pracy i średnią podczas pracy. Zestawienie pików pokazuje najwyższy pomiar i lokalne maksima oddalone od siebie o co najmniej 5 minut. Szacunkowa nadwyżka indukcyjna wynosi max(0, Q − P × tg φ) dla równoczesnych odczytów przy P > 0. Ustaw tg φ zgodnie z umową. Wynik nie służy do doboru urządzenia.
 

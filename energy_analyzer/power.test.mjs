@@ -69,3 +69,20 @@ test("custom windows respect DST, retry smaller windows and reject oversized req
   assert.equal(r.series[0].duration,25*HOUR);
   await assert.rejects(analyzePower(meter,{...request,from:"2026-10-18"},now,"Europe/Warsaw"),/range/);
 });
+
+test("difference is explicit, validated, and preserved in backups",()=>{
+  const delta={...meter,power:["sensor.a","sensor.b"],powerDifference:true};
+  const config=validate({meters:[delta]});
+  assert.deepEqual(fromBackup({app:"energy_analyzer",config}).meters,config.meters);
+  for(const power of [[],["sensor.a"],["sensor.a","sensor.a"],["sensor.a","sensor.b","sensor.c"]])
+    assert.throws(()=>validate({meters:[{...delta,power}]}));
+});
+
+test("phase and total power are all masked, without changing source values",async()=>{
+  const m={...meter,power:["sensor.a","sensor.b","sensor.c"]};
+  const history=Object.fromEntries(m.power.map(id=>[id,[row(0,50)]]));
+  const result=await analyzePower(m,{hours:1},HOUR,"UTC",async()=>history,async()=>[
+    {t:0,end:HOUR/2,value:false},{t:HOUR/2,end:HOUR,value:true},
+  ]);
+  assert.deepEqual(result.series.map(s=>s.mean),[75,25,25,25]);
+});

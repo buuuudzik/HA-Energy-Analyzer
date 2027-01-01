@@ -8,7 +8,7 @@ import { appliesTo, wallMinute, analyze, chargePrice, compareInvoice, HOUR, invo
 import { settlementPdf } from "./report-pdf.mjs";
 import { demoConfig, label as demoLabel } from "./web/templates.js";
 
-export const VERSION = "0.7.0";
+export const VERSION = "0.7.1";
 const FIVE_MINUTES = HOUR / 12;
 const ENERGY_UNITS = ["Wh", "kWh", "MWh", "GWh"];
 const DEMO = [
@@ -485,13 +485,14 @@ export function createRuntime({ ha, file, now = () => Date.now(), timeZone: fixe
       const meter = config.meters.find(m => m.id === request.meter);
       if (!meter) throw Error("Unknown meter");
       if (!connected && !meter.entity.startsWith("demo.")) throw Error("Home Assistant is disconnected");
+      const rule = meter.power?.length && meter.filterPower !== false && ruleFor(meter);
       return analyzePower(meter,request,now(),timeZone,(ids,from,to) => {
         if (cancelled()) throw Error("Request cancelled");
         return recorder(() => ha.call("history/history_during_period", {
           entity_ids:ids, start_time:new Date(from).toISOString(), end_time:new Date(to).toISOString(),
           significant_changes_only:false, minimal_response:false, no_attributes:false, include_start_time_state:true,
         }));
-      });
+      }, rule ? range => historyFor(rule,range) : null);
     },
     async panel() {
       const year = Number(keyOf(now(), timeZone).slice(0, 4));

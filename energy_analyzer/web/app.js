@@ -693,7 +693,9 @@ function meterDialog(meter, virtual = !!meter?.virtual) {
     <label>${t("entity")}<input name="entity" required list="entities" value="${esc(m.entity)}" placeholder="sensor.energy_total" autocomplete="off"></label>
     <datalist id="entities">${data.entities.map((e) => `<option value="${esc(e.id)}">${esc(e.name)} · ${esc(e.unit)}${e.statistics === false ? " · " + t("noStatistics") : ""}</option>`).join("")}</datalist>
     `}
-    ${powerFields(m,data,t)}${filterField(m)}${billingDayField(m.billingDay)}
+    ${powerFields(m,data,t)}${filterField(m)}
+    <label class="check" data-power-filter hidden><input type="checkbox" name="filterPower" ${m.filterPower===false?"":"checked"}>${t("pFilter")}</label>
+    ${billingDayField(m.billingDay)}
     <fieldset><legend>${t("meterTariffs")}</legend>${tariffChecks(m.tariffs)}<p class="hint">${t("meterTariffsHint")}</p></fieldset>`,
     async (form) => {
       const next = clone(data.config);

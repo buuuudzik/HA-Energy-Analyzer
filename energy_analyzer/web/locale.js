@@ -4,6 +4,7 @@ export const resolveLanguage = (s) => languages.find((l) => l.slice(0, 2) === St
 const words = {
   power: "Active power|Moc czynna|Wirkleistung|Potencia activa|Puissance active|Potenza attiva|Potência ativa",
   reactive: "Reactive power|Moc bierna|Blindleistung|Potencia reactiva|Puissance réactive|Potenza reattiva|Potência reativa",
+  pFilter: "Apply meter filter to active power (false → 0 W)|Stosuj filtr licznika do mocy czynnej (fałsz → 0 W)|Zählerfilter auf Wirkleistung anwenden (falsch → 0 W)|Aplicar filtro a potencia activa (falso → 0 W)|Filtrer la puissance active (faux → 0 W)|Filtra potenza attiva (falso → 0 W)|Filtrar potência ativa (falso → 0 W)",
   pNone: "No sensors|Bez czujników|Keine Sensoren|Sin sensores|Sans capteurs|Nessun sensore|Sem sensores",
   pOne: "One sensor|Jedna encja|Ein Sensor|Un sensor|Un capteur|Un sensore|Um sensor",
   pThree: "Three phases|Trzy fazy|Drei Phasen|Tres fases|Trois phases|Tre fasi|Três fases",

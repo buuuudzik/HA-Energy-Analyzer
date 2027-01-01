@@ -77,7 +77,7 @@ function demo(ids,start,end) {
   return history;
 }
 
-export async function analyzePower(meter, request, now, zone, history) {
+export async function analyzePower(meter, request, now, zone, history, filterHistory) {
   const reactive=request.kind==="reactive";
   const kind=reactive?"reactive":"power";
   const ids=meter?.[kind];
@@ -93,21 +93,40 @@ export async function analyzePower(meter, request, now, zone, history) {
     end=Math.min(now,range.end);
     if(!(end>start) || range.end-start>169*HOUR) throw Error("Invalid range (1–7 days)");
   }
+  const spans=filterHistory ? await filterHistory({start,end}) : null;
+  let spanIndex=0;
   const active=reactive?meter.power || []:[];
   const all=[...ids,...active];
   const series=Array.from({length:ids.length===3?4:1},()=>channel(start,end,threshold));
   const values=all.map(()=>null);
   const sum=arr=>arr.every(Number.isFinite)?arr.reduce((a,b)=>a+b,0):null;
   let inductive=0,capacitive=0,paired=0,excess=0,above=0,maxExcess=0;
+  // Filter transitions can occur between two sensor updates, even without any
+  // new power reading (e.g. a filter based on the age of an entity).
   function integrate(t,to) {
-    if(to<=t) return;
-    const dt=to-t, phases=values.slice(0,ids.length), total=sum(phases);
+    while(t<to) {
+      while(spans?.[spanIndex]?.end<=t) spanIndex++;
+      const span=spans?.[spanIndex];
+      const covered=span && span.t<=t;
+      const stop=Math.min(to,covered?span.end:span?.t ?? to);
+      accumulate(t,stop-t,!spans?true:covered?span.value:null);
+      t=stop;
+    }
+  }
+  function accumulate(t,dt,enabled) {
+    const mask=v=>enabled===false?0:enabled===true?v:null;
+    const power=arr=>{
+      if(!arr.length || !arr.every(Number.isFinite)) return mask(null);
+      return mask(meter.powerDifference?arr[0]-arr[1]:sum(arr));
+    };
+    const phases=values.slice(0,ids.length);
+    const total=reactive?sum(phases):power(phases);
     series[0].add(t,dt,total);
-    if(phases.length===3) phases.forEach((v,i)=>series[i+1].add(t,dt,v));
+    if(phases.length===3) phases.forEach((v,i)=>series[i+1].add(t,dt,reactive?v:mask(v)));
     if(!reactive || total==null) return;
     inductive+=Math.max(0,total)*dt;
     capacitive+=Math.max(0,-total)*dt;
-    const p=sum(values.slice(ids.length));
+    const p=power(values.slice(ids.length));
     if(p>0) {
       paired+=dt;
       const delta=Math.max(0,total-ratio*p);

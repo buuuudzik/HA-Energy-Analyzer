@@ -292,7 +292,7 @@ table.tariff-prices tbody th { color: var(--text); overflow-wrap: anywhere; }
 [data-picker] b { max-width: 40%; text-align: right; }
 [data-picker] [role=option]:hover, [data-picker] [aria-selected] { background: color-mix(in srgb,var(--accent) 12%,transparent); }
 
-.power-config [hidden], .power-tools [hidden] {display:none}
+[data-power-filter][hidden], .power-config [hidden], .power-tools [hidden] {display:none}
 .power-config, .power-plot, .power-results, .power-tools > * {min-width:0}
 .power-tools {align-items:end}
 .power-tools label {margin:0}

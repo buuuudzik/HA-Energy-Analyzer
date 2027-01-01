@@ -8,7 +8,7 @@ export function powerFields(meter,data,t) {
     const sensors=data.powerSensors.filter(s=>s.kind===kind);
     const example=meter.virtual && kind==="power" ? meter.entity.replace(/_energy$/,"_power") : "sensor."+kind;
     return `<fieldset class="power-config"><legend>${t(kind)} · ${unitName[kind]}</legend>
-      <select aria-label="${t(kind)}" data-kind="${kind}">${[[0,"pNone"],[1,"pOne"],[3,"pThree"]].map(([n,key])=>
+      <select aria-label="${t(kind)}" data-kind="${kind}">${[[0,"pNone"],[1,"pOne"],...(kind==="power"?[[2,"f_difference"]]:[]),[3,"pThree"]].map(([n,key])=>
         `<option value="${n}" ${ids.length===n?"selected":""}>${t(key)}</option>`).join("")}</select>
       <datalist id="${kind}-ids">${sensors.map(s=>`<option value="${esc(s.id)}">${esc(s.name)} · ${esc(s.unit)}</option>`).join("")}</datalist>
       ${[0,1,2].map(i=>`<label><span></span><input name="${kind}" list="${kind}-ids" placeholder="${esc(example)}" value="${esc(ids[i])}" pattern="sensor[.][a-z0-9_]+" autocomplete="off"></label>`).join("")}
@@ -18,15 +18,21 @@ export function powerFields(meter,data,t) {
 }
 
 export function bindPower(form) {
+  const toggleFilter=()=>{
+    form.querySelector("[data-power-filter]").hidden=!form.elements.filterId.value ||
+      form.querySelector('[data-kind="power"]').value==="0";
+  };
+  form.elements.filterId.addEventListener("change",toggleFilter);
   for(const select of form.querySelectorAll("[data-kind]")) {
     select.onchange=()=>{
+      toggleFilter();
       const count=Number(select.value);
       select.parentElement.querySelectorAll("input").forEach((input,i)=>{
         const sign=input.type==="checkbox", visible=sign?count>0:i<count;
         input.disabled=!visible;
         input.required=visible && !sign;
         input.parentElement.hidden=!visible;
-        if(!sign) input.previousElementSibling.textContent=count===1?"Σ":"L"+(i+1);
+        if(!sign) input.previousElementSibling.textContent=count===1?"Σ":count===2?["A","B"][i]:"L"+(i+1);
       });
     };
     select.onchange();
@@ -35,7 +41,8 @@ export function bindPower(form) {
 
 export function readPower(form) {
   const values=new FormData(form);
-  return {power:values.getAll("power"),reactive:values.getAll("reactive"),reverseQ:values.has("reverseQ")};
+  const power=values.getAll("power");
+  return {power,powerDifference:power.length===2,filterPower:values.has("filterPower"),reactive:values.getAll("reactive"),reverseQ:values.has("reverseQ")};
 }
 
 export function powerView(main,{data,lang,t,api,state,icon,navigate}) {
@@ -84,7 +91,8 @@ export function powerView(main,{data,lang,t,api,state,icon,navigate}) {
     try {
       const result=await api("api/power",{method:"POST",body:JSON.stringify(request),signal:controller.signal});
       if(!output.isConnected || controller.signal.aborted) return;
-      display(output,result,{q,t,lang,timeZone:data.timeZone,request,selected});
+      const filter=selected.filterPower!==false && data.config.filters.find(f=>f.id===selected.filterId);
+      display(output,result,{q,t,lang,timeZone:data.timeZone,request,selected,filter});
     } catch(e) { if(!controller.signal.aborted) output.textContent=e.message; }
   }
   form.querySelector("[data-dates]").onchange=()=>form.requestSubmit();
@@ -103,7 +111,7 @@ export function powerView(main,{data,lang,t,api,state,icon,navigate}) {
 }
 
 const colors=["var(--accent)","#4389e7","#dd8c22","#ab68d4"];
-function display(output,result,{q,t,lang,timeZone,request,selected}) {
+function display(output,result,{q,t,lang,timeZone,request,selected,filter}) {
   const {start,end,series}=result, unit=q?"var":"W", total=series[0];
   const format=new Intl.NumberFormat(lang,{maximumFractionDigits:2});
   const fmt=v=>v==null?"—":format.format(v);
@@ -111,7 +119,7 @@ function display(output,result,{q,t,lang,timeZone,request,selected}) {
   const time=new Intl.DateTimeFormat(lang,{timeZone,day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
   const stamp=ts=>time.format(ts);
   const duration=ms=>[Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,"0")).join(":");
-  const name=i=>i?"L"+i:t("total");
+  const name=i=>i?"L"+i:!q && selected.powerDifference?"A − B":t("total");
   const coverage=d=>t("coverage",fmt(100*d/(end-start))+"%");
   const tile=(key,value,note="")=>`<div><small>${t(key)}</small><strong>${value}</strong><small>${note}</small></div>`;
   if(!series.some(c=>c.duration)){
@@ -126,6 +134,7 @@ function display(output,result,{q,t,lang,timeZone,request,selected}) {
     ${q?tile("pCap",total.duration?fmt(result.capacitive)+" kvarh":"—"):tile("pDuration",total.duration?duration(total.working):"—")}
     </section>
     <section class="card power-plot"><div class="row between"><b>${esc(selected.name)} · ${unit}</b><small>${stamp(start)} – ${stamp(end)}</small></div>
+    ${!q && filter?`<p class="pill">${t("filter")} · ${esc(filter.name)} · false → 0 W</p>`:""}
     <div class="row">${series.map((c,i)=>`<label class="check"><input type="checkbox" checked style="accent-color:${colors[i]}">${name(i)}</label>`).join("")}</div>
     <div class="power-graph" tabindex="0" role="slider" aria-label="${t(request.kind)}" aria-valuemin="0" aria-valuemax="100"></div>
     <div class="power-readout"></div>
@@ -138,7 +147,7 @@ function display(output,result,{q,t,lang,timeZone,request,selected}) {
     ${series.length===1?"":`<div class="card power-table"><table><thead><tr><th>${unit}</th><th>${t("minimum")}</th><th>${t("average")}</th><th>${t("maximum")}</th><th>${q?"◷ "+t("minimum"):t("pRunning")}</th><th>${q?"◷ "+t("maximum"):t("pDuration")}</th></tr></thead>
       <tbody>${series.map((c,i)=>`<tr><th><span class="dot" style="background:${colors[i]}"></span>${name(i)}</th><td>${fmt(c.low?.[1])}</td><td>${fmt(c.mean)}</td><td>${fmt(c.peak?.[1])}</td>
       <td>${q?(c.low?stamp(c.low[0]):"—"):fmt(c.workMean)}</td><td>${q?(c.peak?stamp(c.peak[0]):"—"):(c.duration?duration(c.working):"—")}</td></tr>`).join("")}</tbody></table></div>`}
-    <small class="muted">${selected[request.kind].map(esc).join(" · ")}</small>`;
+    <small class="muted">${selected[request.kind].map(esc).join(!q && selected.powerDifference?" − ":" · ")}</small>`;
   const graph=output.querySelector(".power-graph"), readout=output.querySelector(".power-readout");
   const checks=[...output.querySelectorAll("input")];
   const ticks=new Intl.DateTimeFormat(lang,{timeZone,hour:"2-digit",minute:"2-digit",hourCycle:"h23",...(end-start>86400000?{day:"numeric",month:"numeric"}:{})});
